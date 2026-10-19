@@ -151,10 +151,6 @@ config("without_rtti") {
   }
 }
 
-config("with_root_include") {
-  include_dirs = [ "//" ]
-}
-
 config("baseline") {
   asmflags = []
   cflags = []
