@@ -3,6 +3,8 @@ config("with_warnings") {
 
   if (is_linux) {
     cflags += [ "-Wall", "-Wextra", "-Wpedantic" ]
+  } else if (is_win) {
+    cflags += [ "/W4" ]
   }
 }
 
@@ -12,6 +14,9 @@ config("with_debug") {
 
   if (is_linux) {
     cflags += [ "-g3", "-O0" ]
+  } else if (is_win) {
+    cflags += [ "/Od", "/Z7", "/MDd" ]
+    ldflags += [ "/DEBUG" ]
   }
 }
 
@@ -32,6 +37,9 @@ config("with_release") {
     ldflags += [
       "-Wl,--gc-sections",
     ]
+  } else if (is_win) {
+    cflags += [ "/O2", "/Gy", "/Gw", "/MD" ]
+    ldflags += [ "/OPT:REF", "/INCREMENTAL:NO" ]
   }
 }
 
@@ -42,24 +50,27 @@ config("with_standard") {
   if (is_linux) {
     cflags_c += [ "-std=c17" ]
     cflags_cc += [ "-std=c++23" ]
+  } else if (is_win) {
+    cflags_c += [ "/std:c17" ]
+    cflags_cc += [ "/clang:-std=c++23" ]
   }
 }
 
 config("with_determinism") {
   cflags = []
-  defines = []
+  defines = [
+    "__DATE__=\"\"",
+    "__TIME__=\"\"",
+    "__TIMESTAMP__=\"\"",
+  ]
 
   if (is_linux) {
-    cflags = [
+    cflags += [
       "-Wno-builtin-macro-redefined",
       "-ffile-compilation-dir=.",
     ]
-
-    defines += [
-      "__DATE__=\"\"",
-      "__TIME__=\"\"",
-      "__TIMESTAMP__=\"\"",
-    ]
+  } else if (is_win) {
+    cflags += [ "/wd4117" ]
   }
 }
 
@@ -75,6 +86,48 @@ config("with_defines") {
   }
 }
 
+config("with_exception") {
+  cflags_cc = []
+
+  if (is_linux) {
+    cflags_cc += [ "-fexceptions" ]
+  } else if (is_win) {
+    cflags_cc += [ "/EHsc" ]
+  }
+}
+
+config("without_exception") {
+  cflags_cc = []
+  defines = []
+
+  if (is_linux) {
+    cflags_cc += [ "-fno-exceptions" ]
+  } else if (is_win) {
+    cflags_cc += [ "/EHs-c-" ]
+    defines += [ "_HAS_EXCEPTIONS=0" ]
+  }
+}
+
+config("with_rtti") {
+  cflags_cc = []
+
+  if (is_linux) {
+    cflags_cc += [ "-frtti" ]
+  } else if (is_win) {
+    cflags_cc += [ "/GR" ]
+  }
+}
+
+config("without_rtti") {
+  cflags_cc = []
+
+  if (is_linux) {
+    cflags_cc += [ "-fno-rtti" ]
+  } else if (is_win) {
+    cflags_cc += [ "/GR-" ]
+  }
+}
+
 config("baseline") {
   asmflags = []
   cflags = []
@@ -84,6 +137,8 @@ config("baseline") {
     ":with_standard",
     ":with_defines",
     ":with_determinism",
+    ":with_exception",
+    ":with_rtti",
   ]
 
   if (is_debug) {
@@ -99,5 +154,10 @@ config("baseline") {
       "-fno-stack-protector",
       "-pthread"
     ]
+  } else if (is_win) {
+    cflags += [ "/GS-" ]
+    if (is_x86) {
+      asmflags += [ "/safeseh" ]
+    }
   }
 }
