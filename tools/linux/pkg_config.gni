@@ -1,0 +1,46 @@
+declare_args() {
+  pkg_config_bin = "pkgconf"
+  pkg_config_script = "//build/tools/linux/pkg_config.py"
+}
+
+template("pkg_config") {
+  assert(defined(invoker.packages), "pkg_config requires packages")
+  assert(invoker.packages != [], "pkg_config requires at least one package")
+
+  _binary = pkg_config_bin
+  if (string_replace(_binary, "/", "", 1) != _binary) {
+    _binary = rebase_path(_binary, "", "//")
+  }
+
+  _args = [ "--binary", _binary ]
+  foreach (_package, invoker.packages) {
+    _args += [ "--package=" + _package ]
+  }
+
+  if (defined(invoker.ignore_libs) && invoker.ignore_libs) {
+    _args += [ "--ignore-libs" ]
+  }
+
+  _result = exec_script(pkg_config_script, _args, "json")
+
+  _libs = []
+  _lib_dirs = []
+  _ldflags = []
+
+  foreach (_flag, _result.ldflags) {
+    if (filter_include([_flag], ["-l*"]) != []) {
+      _libs += [ string_replace(_flag, "-l", "", 1) ]
+    } else if (filter_include([_flag], ["-L*"]) != []) {
+      _lib_dirs += [ string_replace(_flag, "-L", "", 1) ]
+    } else {
+      _ldflags += [ _flag ]
+    }
+  }
+
+  config(target_name) {
+    cflags = _result.cflags
+    ldflags = _ldflags
+    libs = _libs
+    lib_dirs = _lib_dirs
+  }
+}

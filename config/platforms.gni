@@ -1,0 +1,7 @@
+target_double = "${target_cpu}-${target_os}"
+
+is_linux = false
+is_win = false
+
+is_x86 = false
+is_x64 = false

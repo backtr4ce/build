@@ -1,0 +1,27 @@
+declare_args() {
+  ninja_bin = "ninja"
+  ninja_script = "//build/tools/compile_db.py"
+}
+
+template("compile_db") {
+  assert(defined(invoker.output), "compile_db() must specify an output file")
+  assert(defined(invoker.deps), "compile_db() must specify deps")
+  assert(invoker.deps != [], "compile_db() must specify at least one dep")
+
+  _output = invoker.output
+
+  action(target_name) {
+    script = ninja_script
+    deps = invoker.deps
+
+    outputs = [ _output ]
+    args = [
+      "--binary",
+      ninja_bin,
+      "--build-dir",
+      rebase_path(root_build_dir, root_build_dir),
+      "--output",
+      rebase_path(_output, root_build_dir),
+    ]
+  }
+}

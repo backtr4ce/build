@@ -1,0 +1,123 @@
+template("gnu_toolchain") {
+  assert(defined(invoker.cc), "gnu_toolchain() must specify a C compiler")
+  assert(defined(invoker.cxx), "gnu_toolchain() must specify a C++ compiler")
+  assert(defined(invoker.ar), "gnu_toolchain() must specify an archiver")
+
+  _asmflags = "{{asmflags}}"
+  if (defined(invoker.asmflags_init)) {
+    _asmflags = string_join(" ", [invoker.asmflags_init, _asmflags])
+  }
+
+  _cflags = "{{cflags}}"
+  if (defined(invoker.cflags_init)) {
+    _cflags = string_join(" ", [invoker.cflags_init, _cflags])
+  }
+
+  _ldflags = "{{ldflags}}"
+  if (defined(invoker.ldflags_init)) {
+    _ldflags = string_join(" ", [invoker.ldflags_init, _ldflags])
+  }
+
+  _cc = invoker.cc
+  _cxx = invoker.cxx
+  _ar = invoker.ar
+
+  toolchain(target_name) {
+    lib_switch = "-l"
+    lib_dir_switch = "-L"
+
+    rspfile = "{{output}}.rsp"
+    _depfile_name = "{{output}}.d"
+
+    default_output_dir = "{{root_out_dir}}"
+    _object_directory = "{{target_out_dir}}/{{label_name}}"
+
+    tool("asm") {
+      command = "${_cc} -MMD -MF ${_depfile_name} @${rspfile} -c {{source}} -o {{output}}"
+      rspfile_content = "{{defines}} {{include_dirs}} ${_asmflags}"
+
+      depfile = "${_depfile_name}"
+      depsformat = "gcc"
+
+      description = "ASM {{output}}"
+      outputs = [ "${_object_directory}/{{source_name_part}}.o" ]
+    }
+
+    tool("cc") {
+      command = "${_cc} -MMD -MF ${_depfile_name} @${rspfile} -c {{source}} -o {{output}}"
+      rspfile_content = "{{defines}} {{include_dirs}} ${_cflags} {{cflags_c}}"
+
+      depfile = "${_depfile_name}"
+      depsformat = "gcc"
+
+      description = "CC {{output}}"
+      outputs = [ "${_object_directory}/{{source_name_part}}.o" ]
+    }
+
+    tool("cxx") {
+      command = "${_cxx} -MMD -MF ${_depfile_name} @${rspfile} -c {{source}} -o {{output}}"
+      rspfile_content = "{{defines}} {{include_dirs}} ${_cflags} {{cflags_cc}}"
+
+      depfile = "${_depfile_name}"
+      depsformat = "gcc"
+
+      description = "CXX {{output}}"
+      outputs = [ "${_object_directory}/{{source_name_part}}.o" ]
+    }
+
+    tool("alink") {
+      command = "rm -f {{output}} && ${_ar} rcs {{output}} @${rspfile}"
+      rspfile_content = "{{arflags}} {{inputs}}"
+
+      description = "AR {{output}}"
+
+      default_output_extension = ".a"
+      output_prefix = "lib"
+      outputs = [ "{{output_dir}}/{{target_output_name}}{{output_extension}}" ]
+    }
+
+    tool("solink") {
+      _soname = "{{target_output_name}}{{output_extension}}"
+      _sofile = "{{output_dir}}/${_soname}"
+
+      command = "${_cxx} -shared -Wl,-soname=${_soname} -o {{output}} @${rspfile}"
+      rspfile_content = "${_ldflags} {{inputs}} {{solibs}} {{libs}}"
+
+      description = "SOLINK {{output}}"
+      default_output_extension = ".so"
+      output_prefix = "lib"
+      outputs = [ _sofile ]
+    }
+
+    tool("link") {
+      command = "${_cxx} -o {{output}} @${rspfile}"
+      rspfile_content = "${_ldflags} {{inputs}} {{solibs}} {{libs}}"
+
+      description = "LINK {{output}}"
+      outputs = [ "{{output_dir}}/{{target_output_name}}" ]
+    }
+  }
+}
+
+template("clang_toolchain") {
+  assert(defined(invoker.target), "clang_toolchain() must specify a target")
+
+  _init_flags = [ "--target=${invoker.target}" ]
+
+  if (defined(invoker.sysroot)) {
+    _sysroot_rebased = rebase_path(invoker.sysroot, root_build_dir, "//")
+    _init_flags += [ "--sysroot=${_sysroot_rebased}" ]
+  }
+
+  _cflags = string_join(" ", _init_flags)
+  _ldflags = string_join(" ", _init_flags + [ "-fuse-ld=lld" ])
+
+  gnu_toolchain(target_name) {
+    cc = "clang"
+    cxx = "clang++"
+    ar = "llvm-ar"
+    asmflags_init = _cflags
+    cflags_init = _cflags
+    ldflags_init = _ldflags
+  }
+}

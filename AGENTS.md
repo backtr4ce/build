@@ -1,0 +1,120 @@
+# Repository Guidelines
+
+## Purpose & Subtree Ownership
+
+This repository provides shared GN build infrastructure embedded at `//build/`
+through Git subtrees. The parent project tracks these files, and consumers are
+expected to customize them. Shared fixes reach consumers through subtree updates.
+
+The coding conventions below are defaults for this repository. When embedded,
+the consuming project's documented conventions take precedence wherever they
+conflict, including formatting, naming, and tooling rules. Check the parent's
+contributor guidance before applying these defaults; retain rules it does not
+override.
+
+Preserve consumer modifications when merging updates and follow the parent's
+subtree workflow. Keep upstream changes focused; avoid unnecessary file moves
+or broad rewrites that complicate downstream merges. Application sources belong
+outside `build/`; build configuration here remains editable by consumers.
+
+## Project Structure
+
+- `config/BUILDCONFIG.gn`: build arguments and default toolchain selection.
+- `config/platforms.gni`: platform identifiers and flags.
+- `config/compiler/BUILD.gn`: compiler configurations and baseline settings.
+- `toolchain/`: GNU-style and Windows compiler templates and concrete toolchains.
+- `tools/`: GN helpers and Python scripts for compilation databases and Linux
+  package discovery.
+
+## GN References & Verification
+
+**Consult local `gn help` first for GN semantics.** It matches the installed
+version, avoids network overhead, and may be more current than online docs.
+Examples: `gn help tool`, `gn help template`, and `gn help exec_script`.
+Use web documentation when local help is unavailable or insufficient.
+
+For implementation references, prioritize Chromium's `build/` and other Google
+GN projects. Much of this code originates from Chromium. Prefer upstream source
+to third-party explanations, while preserving this repository's intentional
+customizations and style.
+
+**Test uncertain claims instead of trusting model memory or documentation
+silence.** Before declaring a construct invalid or changing it on that basis,
+make a minimal reproduction outside this repository. Run `gn gen`, inspect the
+Ninja rules, and run Ninja when execution matters. Record the GN version, result,
+and limitations. If verification is unavailable, state the uncertainty.
+
+Shared fields such as `rspfile` intentionally live inside `toolchain()` and
+apply to nested `tool()` blocks. Do not duplicate or underscore-prefix these
+functional fields merely because they appear in an outer scope. Preserve the
+pattern unless a reproduction demonstrates a problem.
+
+## Development & Validation
+
+The missing `.gn` is intentional. **Do not create `.gn` files or build output
+directories inside this shared build tree.** Consumers own their entry points,
+targets, and output directories.
+
+Validate through an existing consumer or a temporary workspace outside this
+repository, for example one created with `mktemp -d`. A temporary consumer may
+have its own `.gn` and test targets, expose this repository as `build/`, and run
+`gn gen` and Ninja. Keep harness files and generated outputs outside this tree;
+follow an existing consumer's instructions when using it.
+
+Use source inspection and static checks here. For functional changes, exercise
+affected helpers and representative consumer targets, configurations, and
+platforms as applicable. No dedicated test suite or coverage threshold is
+currently configured. Report checks, results, and validation not performed.
+Formatting-only edits must preserve non-whitespace content.
+
+Inspect helper arguments with `python3 tools/compile_db.py --help` or
+`python3 tools/linux/pkg_config.py --help`.
+
+## GN Style
+
+- Use two-space indentation and a 120-column limit, following `.editorconfig`.
+- **Never run `gn format`.** Format manually without imposing an 80-column limit.
+- Remove trailing whitespace and retain final newlines.
+- Use snake_case names. Prefix every private helper or temporary variable with
+  `_` at every scope, including file, template, toolchain, and rule scope.
+- Keep exported variables, public arguments, template inputs, and functional GN
+  fields unprefixed. For example, `_object_directory` is a helper; `outputs`
+  and `rspfile` control tool behavior.
+- Always use `${var}` interpolation, never `$var`.
+
+## Python Style & Tooling
+
+Follow the helpers in `tools/`:
+
+- Use four spaces, snake_case names, top-level imports, and small typed functions.
+  Prefer modern annotations such as `list[str]` and `collections.abc.Sequence`.
+- Keep argparse setup and `sys.exit(main(...))` under the `__main__` guard.
+  Pass explicit typed values to `main`, not an argparse namespace. Imports must
+  not execute the CLI or launch subprocesses.
+- Prefer standard-library modules and straightforward functions.
+- Pass argument lists to subprocesses without a shell. Handle failures through
+  `check=True` or return-code inspection. Catch specific expected exceptions,
+  preserve useful diagnostics on stderr, and exit nonzero on failure. Reserve
+  stdout for intended output, including machine-readable JSON.
+- Use `shlex.split` for shell-quoted flags, `shlex.join` for diagnostic commands,
+  and context managers for files. Choose text or binary I/O deliberately.
+- Keep invoked binaries configurable through GN arguments and the script's
+  `--binary` option. Both `ninja_bin` and `pkg_config_bin` follow this convention.
+  Allow defaults and explicit paths; never silently replace the supplied binary.
+  Preserve this customization when adapting upstream code.
+
+Check changed Python files with available Pylance diagnostics or Ruff, for
+example `ruff check tools/compile_db.py`. Discover available tooling and follow
+consumer configuration; do not assume any contributor's editor or tools.
+
+If unavailable, report that linting was not run and why. Do not automatically
+install or download tools. An available runner such as `uv` may be appropriate;
+assess cache access and downloads case by case and request required elevated
+permissions before those operations. Report the tool used and its results.
+
+## Commits & Pull Requests
+
+Use concise, imperative commit subjects, such as `Fix Linux linker flags`.
+Describe the problem, resulting behavior, validation, and consumer impact in
+PRs; link relevant issues. Treat `//build/...` paths, GN arguments, and template
+inputs as shared interfaces. Document breaking changes and consumer updates.

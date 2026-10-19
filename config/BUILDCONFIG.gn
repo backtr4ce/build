@@ -1,0 +1,45 @@
+declare_args() {
+  is_debug = true
+}
+
+if(target_os == "") {
+  target_os = host_os
+}
+
+if(target_cpu == "") {
+  target_cpu = host_cpu
+}
+
+_use_toolchain = ""
+
+import("//build/config/platforms.gni")
+
+if (target_double == "x64-linux") {
+  _use_toolchain = "//build/toolchain:linux_x64"
+  is_linux = true
+  is_x64 = true
+}
+
+if (target_double == "x86-linux") {
+  _use_toolchain = "//build/toolchain:linux_x86"
+  is_linux = true
+  is_x86 = true
+}
+
+if (target_double == "x64-win") {
+  _use_toolchain = "//build/toolchain:win_x64"
+  is_win = true
+  is_x64 = true
+}
+
+if (target_double == "x86-win") {
+  _use_toolchain = "//build/toolchain:win_x86"
+  is_win = true
+  is_x86 = true
+}
+
+if(_use_toolchain == "") {
+  assert(false, "No toolchain found for ${target_double}")
+}
+
+set_default_toolchain(_use_toolchain)

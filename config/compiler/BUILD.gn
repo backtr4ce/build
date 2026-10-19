@@ -1,0 +1,103 @@
+config("with_warnings") {
+  cflags = []
+
+  if (is_linux) {
+    cflags += [ "-Wall", "-Wextra", "-Wpedantic" ]
+  }
+}
+
+config("with_debug") {
+  cflags = []
+  ldflags = []
+
+  if (is_linux) {
+    cflags += [ "-g3", "-O0" ]
+  }
+}
+
+config("with_release") {
+  cflags = []
+  ldflags = []
+
+  defines = [ "NDEBUG" ]
+
+  if (is_linux) {
+    cflags += [
+      "-g0",
+      "-O2",
+      "-ffunction-sections",
+      "-fdata-sections",
+    ]
+
+    ldflags += [
+      "-Wl,--gc-sections",
+    ]
+  }
+}
+
+config("with_standard") {
+  cflags_c = []
+  cflags_cc = []
+
+  if (is_linux) {
+    cflags_c += [ "-std=c17" ]
+    cflags_cc += [ "-std=c++23" ]
+  }
+}
+
+config("with_determinism") {
+  cflags = []
+  defines = []
+
+  if (is_linux) {
+    cflags = [
+      "-Wno-builtin-macro-redefined",
+      "-ffile-compilation-dir=.",
+    ]
+
+    defines += [
+      "__DATE__=\"\"",
+      "__TIME__=\"\"",
+      "__TIMESTAMP__=\"\"",
+    ]
+  }
+}
+
+config("with_defines") {
+  defines = []
+
+  if (!is_debug) {
+    defines += [ "NDEBUG" ]
+  }
+
+  if (is_linux) {
+    defines += [ "_GNU_SOURCE" ]
+  }
+}
+
+config("baseline") {
+  asmflags = []
+  cflags = []
+
+  configs = [
+    ":with_warnings",
+    ":with_standard",
+    ":with_defines",
+    ":with_determinism",
+  ]
+
+  if (is_debug) {
+    configs += [ ":with_debug" ]
+  } else {
+    configs += [ ":with_release" ]
+  }
+
+  if (is_linux) {
+    asmflags += [ "-fPIC" ]
+    cflags += [
+      "-fPIC",
+      "-fno-stack-protector",
+      "-pthread"
+    ]
+  }
+}
