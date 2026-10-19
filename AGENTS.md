@@ -81,6 +81,12 @@ Inspect helper arguments with `python3 tools/compile_db.py --help` or
   fields unprefixed. For example, `_object_directory` is a helper; `outputs`
   and `rspfile` control tool behavior.
 - Always use `${var}` interpolation, never `$var`.
+- `config/BUILDCONFIG.gn` and the defined toolchains determine which target
+  platforms can be selected. GN rejects a build with no default toolchain or
+  with a selected toolchain that is not defined, so guards for such impossible
+  targets are dead code. Apply platform-independent settings without redundant
+  platform checks; use platform guards when behavior or flag support differs
+  between selectable targets.
 
 ## Python Style & Tooling
 
