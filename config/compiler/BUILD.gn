@@ -15,7 +15,13 @@ config("with_debug") {
   if (is_linux) {
     cflags += [ "-g3", "-O0" ]
   } else if (is_win) {
-    cflags += [ "/Od", "/Z7", "/MDd" ]
+    cflags += [
+      "/Od",
+      # Keep debug information in each object, avoiding shared compiler PDB writes.
+      "/Z7",
+      # Use the debug DLL C runtime.
+      "/MDd"
+    ]
     ldflags += [ "/DEBUG" ]
   }
 }
@@ -38,8 +44,20 @@ config("with_release") {
       "-Wl,--gc-sections",
     ]
   } else if (is_win) {
-    cflags += [ "/O2", "/Gy", "/Gw", "/MD" ]
-    ldflags += [ "/OPT:REF", "/INCREMENTAL:NO" ]
+    cflags += [
+      "/O2",
+      # Package functions separately for linker removal of unused code.
+      "/Gy",
+      # Package global data separately for linker removal of unused data.
+      "/Gw",
+      # Use the release DLL C runtime.
+      "/MD"
+    ]
+    ldflags += [
+      # Discard unreferenced packaged functions and data.
+      "/OPT:REF",
+      "/INCREMENTAL:NO"
+    ]
   }
 }
 
@@ -70,7 +88,8 @@ config("with_determinism") {
       "-ffile-compilation-dir=.",
     ]
   } else if (is_win) {
-    cflags += [ "/wd4117" ]
+    # Suppress warnings from redefining the built-in date and time macros in clang-cl.
+    cflags += [ "/clang:-Wno-builtin-macro-redefined" ]
   }
 }
 
@@ -92,6 +111,7 @@ config("with_exception") {
   if (is_linux) {
     cflags_cc += [ "-fexceptions" ]
   } else if (is_win) {
+    # Enable C++ exception handling; assume extern "C" functions do not throw.
     cflags_cc += [ "/EHsc" ]
   }
 }
@@ -103,6 +123,7 @@ config("without_exception") {
   if (is_linux) {
     cflags_cc += [ "-fno-exceptions" ]
   } else if (is_win) {
+    # Disable both exception-handling options enabled by /EHsc.
     cflags_cc += [ "/EHs-c-" ]
     defines += [ "_HAS_EXCEPTIONS=0" ]
   }
@@ -114,6 +135,7 @@ config("with_rtti") {
   if (is_linux) {
     cflags_cc += [ "-frtti" ]
   } else if (is_win) {
+    # Enable runtime type information for dynamic_cast and typeid.
     cflags_cc += [ "/GR" ]
   }
 }
@@ -124,6 +146,7 @@ config("without_rtti") {
   if (is_linux) {
     cflags_cc += [ "-fno-rtti" ]
   } else if (is_win) {
+    # Disable runtime type information.
     cflags_cc += [ "/GR-" ]
   }
 }
@@ -155,8 +178,11 @@ config("baseline") {
       "-pthread"
     ]
   } else if (is_win) {
+    # Disable stack-buffer security checks, matching the Linux policy.
     cflags += [ "/GS-" ]
+
     if (is_x86) {
+      # Mark assembly objects as SafeSEH-compatible. Only x86 ml.exe accepts this option, not ml64.exe.
       asmflags += [ "/safeseh" ]
     }
   }
