@@ -22,6 +22,7 @@ outside `build/`; build configuration here remains editable by consumers.
 - `config/BUILDCONFIG.gn`: build arguments and default toolchain selection.
 - `config/platforms.gni`: platform identifiers and flags.
 - `config/compiler/BUILD.gn`: compiler configurations and baseline settings.
+- `config/gnu/` and `config/win/`: GNU-style and Windows-specific configurations.
 - `toolchain/`: GNU-style and Windows compiler templates and concrete toolchains.
 - `tools/`: GN helpers and Python scripts for compilation databases and Linux
   package discovery.
@@ -37,6 +38,15 @@ For implementation references, prioritize Chromium's `build/` and other Google
 GN projects. Much of this code originates from Chromium. Prefer upstream source
 to third-party explanations, while preserving this repository's intentional
 customizations and style.
+
+Keep identical settings in `config/compiler/`; put toolchain-specific flags in
+`config/gnu/` or `config/win/`. Shared configs compose platform implementations
+where both exist. A shared config can also include common settings and select
+the one platform implementation it needs. The shared `baseline` selects a
+platform's `compiler` config; do not create platform-specific `baseline`
+configs or empty platform implementations. Preserve existing public labels.
+Chromium's `config/compiler/`, `config/gcc/`, and `config/win/` are useful
+references when available, not required files in a consumer checkout.
 
 **Test uncertain claims instead of trusting model memory or documentation
 silence.** Before declaring a construct invalid or changing it on that basis,

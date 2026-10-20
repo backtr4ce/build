@@ -1,81 +1,38 @@
 config("with_warnings") {
-  cflags = []
-
   if (is_linux) {
-    cflags += [ "-Wall", "-Wextra", "-Wpedantic" ]
+    configs = [ "//build/config/gnu:with_warnings" ]
   } else if (is_win) {
-    cflags += [ "/W4" ]
+    configs = [ "//build/config/win:with_warnings" ]
   }
 }
 
 config("with_debug") {
-  cflags = []
-  ldflags = []
-
   if (is_linux) {
-    cflags += [ "-g3", "-O0" ]
+    configs = [ "//build/config/gnu:with_debug" ]
   } else if (is_win) {
-    cflags += [
-      "/Od",
-      # Keep debug information in each object, avoiding shared compiler PDB writes.
-      "/Z7",
-      # Use the debug DLL C runtime.
-      "/MDd"
-    ]
-    ldflags += [ "/DEBUG" ]
+    configs = [ "//build/config/win:with_debug" ]
   }
 }
 
 config("with_release") {
-  cflags = []
-  ldflags = []
-
   defines = [ "NDEBUG" ]
 
   if (is_linux) {
-    cflags += [
-      "-g0",
-      "-O2",
-      "-ffunction-sections",
-      "-fdata-sections",
-    ]
-
-    ldflags += [
-      "-Wl,--gc-sections",
-    ]
+    configs = [ "//build/config/gnu:with_release" ]
   } else if (is_win) {
-    cflags += [
-      "/O2",
-      # Package functions separately for linker removal of unused code.
-      "/Gy",
-      # Package global data separately for linker removal of unused data.
-      "/Gw",
-      # Use the release DLL C runtime.
-      "/MD"
-    ]
-    ldflags += [
-      # Discard unreferenced packaged functions and data.
-      "/OPT:REF",
-      "/INCREMENTAL:NO"
-    ]
+    configs = [ "//build/config/win:with_release" ]
   }
 }
 
 config("with_standard") {
-  cflags_c = []
-  cflags_cc = []
-
   if (is_linux) {
-    cflags_c += [ "-std=c17" ]
-    cflags_cc += [ "-std=c++23" ]
+    configs = [ "//build/config/gnu:with_standard" ]
   } else if (is_win) {
-    cflags_c += [ "/std:c17" ]
-    cflags_cc += [ "/clang:-std=c++23" ]
+    configs = [ "//build/config/win:with_standard" ]
   }
 }
 
 config("with_determinism") {
-  cflags = []
   defines = [
     "__DATE__=\"\"",
     "__TIME__=\"\"",
@@ -83,79 +40,68 @@ config("with_determinism") {
   ]
 
   if (is_linux) {
-    cflags += [
-      "-Wno-builtin-macro-redefined",
-      "-ffile-compilation-dir=.",
-    ]
+    configs = [ "//build/config/gnu:with_determinism" ]
   } else if (is_win) {
-    # Suppress warnings from redefining the built-in date and time macros in clang-cl.
-    cflags += [ "/clang:-Wno-builtin-macro-redefined" ]
+    configs = [ "//build/config/win:with_determinism" ]
   }
 }
 
 config("with_defines") {
-  defines = []
-
-  if (!is_debug) {
-    defines += [ "NDEBUG" ]
-  }
-
   if (is_linux) {
-    defines += [ "_GNU_SOURCE" ]
+    configs = [ "//build/config/gnu:with_defines" ]
+  } else if (is_win) {
+    configs = [ "//build/config/win:with_defines" ]
   }
 }
 
 config("with_exception") {
-  cflags_cc = []
-
   if (is_linux) {
-    cflags_cc += [ "-fexceptions" ]
+    configs = [ "//build/config/gnu:with_exception" ]
   } else if (is_win) {
-    # Enable C++ exception handling; assume extern "C" functions do not throw.
-    cflags_cc += [ "/EHsc" ]
+    configs = [ "//build/config/win:with_exception" ]
   }
 }
 
 config("without_exception") {
-  cflags_cc = []
-  defines = []
-
   if (is_linux) {
-    cflags_cc += [ "-fno-exceptions" ]
+    configs = [ "//build/config/gnu:without_exception" ]
   } else if (is_win) {
-    # Disable both exception-handling options enabled by /EHsc.
-    cflags_cc += [ "/EHs-c-" ]
-    defines += [ "_HAS_EXCEPTIONS=0" ]
+    configs = [ "//build/config/win:without_exception" ]
   }
 }
 
 config("with_rtti") {
-  cflags_cc = []
-
   if (is_linux) {
-    cflags_cc += [ "-frtti" ]
+    configs = [ "//build/config/gnu:with_rtti" ]
   } else if (is_win) {
-    # Enable runtime type information for dynamic_cast and typeid.
-    cflags_cc += [ "/GR" ]
+    configs = [ "//build/config/win:with_rtti" ]
   }
 }
 
 config("without_rtti") {
-  cflags_cc = []
-
   if (is_linux) {
-    cflags_cc += [ "-fno-rtti" ]
+    configs = [ "//build/config/gnu:without_rtti" ]
   } else if (is_win) {
-    # Disable runtime type information.
-    cflags_cc += [ "/GR-" ]
+    configs = [ "//build/config/win:without_rtti" ]
+  }
+}
+
+config("symbol_visibility_hidden") {
+  if (is_linux) {
+    configs = [ "//build/config/gnu:symbol_visibility_hidden" ]
+  } else if (is_win) {
+    configs = [ "//build/config/win:symbol_visibility_hidden" ]
   }
 }
 
 config("baseline") {
-  asmflags = []
-  cflags = []
+  if (is_linux) {
+    configs = [ "//build/config/gnu:compiler" ]
+  } else if (is_win) {
+    configs = [ "//build/config/win:compiler" ]
+  }
 
-  configs = [
+  configs += [
     ":with_warnings",
     ":with_standard",
     ":with_defines",
@@ -168,22 +114,5 @@ config("baseline") {
     configs += [ ":with_debug" ]
   } else {
     configs += [ ":with_release" ]
-  }
-
-  if (is_linux) {
-    asmflags += [ "-fPIC" ]
-    cflags += [
-      "-fPIC",
-      "-fno-stack-protector",
-      "-pthread"
-    ]
-  } else if (is_win) {
-    # Disable stack-buffer security checks, matching the Linux policy.
-    cflags += [ "/GS-" ]
-
-    if (is_x86) {
-      # Mark assembly objects as SafeSEH-compatible. Only x86 ml.exe accepts this option, not ml64.exe.
-      asmflags += [ "/safeseh" ]
-    }
   }
 }

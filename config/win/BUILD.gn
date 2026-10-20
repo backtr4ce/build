@@ -1,0 +1,87 @@
+config("compiler") {
+  # Disable stack-buffer security checks, matching the Linux policy.
+  cflags = [ "/GS-" ]
+
+  if (is_x86) {
+    # Mark assembly objects as SafeSEH-compatible. Only x86 ml.exe accepts this option, not ml64.exe.
+    asmflags = [ "/safeseh" ]
+  }
+}
+
+config("with_warnings") {
+  cflags = [ "/W4" ]
+}
+
+config("with_debug") {
+  cflags = [
+    "/Od",
+    # Keep debug information in each object, avoiding shared compiler PDB writes.
+    "/Z7",
+    # Use the debug DLL C runtime.
+    "/MDd",
+  ]
+
+  ldflags = [ "/DEBUG" ]
+}
+
+config("with_release") {
+  cflags = [
+    "/O2",
+    # Package functions separately for linker removal of unused code.
+    "/Gy",
+    # Package global data separately for linker removal of unused data.
+    "/Gw",
+    # Use the release DLL C runtime.
+    "/MD",
+  ]
+
+  ldflags = [
+    # Discard unreferenced packaged functions and data.
+    "/OPT:REF",
+    "/INCREMENTAL:NO",
+  ]
+}
+
+config("with_standard") {
+  cflags_c = [ "/std:c17" ]
+  cflags_cc = [ "/clang:-std=c++23" ]
+}
+
+config("with_determinism") {
+  cflags = [ "/clang:-Wno-builtin-macro-redefined" ]
+}
+
+config("with_defines") {
+  defines = [
+    "UNICODE",
+    "_UNICODE",
+    "NOMINMAX",
+    "WIN32_LEAN_AND_MEAN",
+  ]
+}
+
+config("with_exception") {
+  # Enable C++ exception handling; assume extern "C" functions do not throw.
+  cflags_cc = [ "/EHsc" ]
+}
+
+config("without_exception") {
+  # Disable both exception-handling options enabled by /EHsc.
+  cflags_cc = [ "/EHs-c-" ]
+  defines = [ "_HAS_EXCEPTIONS=0" ]
+}
+
+config("with_rtti") {
+  # Enable runtime type information for dynamic_cast and typeid.
+  cflags_cc = [ "/GR" ]
+}
+
+config("without_rtti") {
+  # Disable runtime type information.
+  cflags_cc = [ "/GR-" ]
+}
+
+# DLL consumers must also use this config.
+config("symbol_visibility_hidden") {
+  cflags_cc = [ "/Zc:dllexportInlines-" ]
+}
