@@ -1,0 +1,34 @@
+declare_args() {
+    if (host_os == "win") {
+        git_bin = "git.exe"
+    } else {
+        git_bin = "git"
+    }
+
+    patch_script = "//build/tools/patch.py"
+}
+
+template("patch") {
+    assert(defined(invoker.working_dir), "patch(${target_name}) must specify working_dir")
+    assert(defined(invoker.patch_files), "patch(${target_name}) must specify patch_files")
+    assert(invoker.patch_files != [], "patch(${target_name}) must specify at least one patch file")
+
+    _binary = git_bin
+    if (string_replace(_binary, "/", "", 1) != _binary) {
+        _binary = rebase_path(_binary, "", "//")
+    }
+
+    _patch_files = rebase_path(invoker.patch_files)
+    _args = [
+        "--binary",
+        _binary,
+        "--working-dir",
+        rebase_path(invoker.working_dir),
+    ]
+
+    foreach (_patch_file, _patch_files) {
+        _args += [ "--patch", _patch_file ]
+    }
+
+    exec_script(patch_script, _args, "", _patch_files)
+}

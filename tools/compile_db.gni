@@ -1,5 +1,10 @@
 declare_args() {
-  ninja_bin = "ninja"
+  if (host_os == "win") {
+    ninja_bin = "ninja.exe"
+  } else {
+    ninja_bin = "ninja"
+  }
+
   ninja_script = "//build/tools/compile_db.py"
 }
 
