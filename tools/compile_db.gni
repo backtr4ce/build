@@ -10,14 +10,11 @@ declare_args() {
 
 template("compile_db") {
   assert(defined(invoker.output), "compile_db() must specify an output file")
-  assert(defined(invoker.deps), "compile_db() must specify deps")
-  assert(invoker.deps != [], "compile_db() must specify at least one dep")
 
   _output = invoker.output
 
   action(target_name) {
     script = ninja_script
-    deps = invoker.deps
 
     outputs = [ _output ]
     args = [
