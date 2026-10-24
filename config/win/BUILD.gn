@@ -12,6 +12,16 @@ config("with_warnings") {
   cflags = [ "/W4" ]
 }
 
+config("safety_warnings") {
+  cflags = [
+    "/w44244",
+    "/w44267",
+    "/w44365",
+    "/w44245",
+    "/w44389",
+  ]
+}
+
 config("with_debug") {
   cflags = [
     "/Od",

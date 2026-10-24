@@ -13,6 +13,14 @@ config("with_warnings") {
   cflags = [ "-Wall", "-Wextra", "-Wpedantic" ]
 }
 
+config("safety_warnings") {
+  cflags = [
+    "-Wconversion",
+    "-Wsign-conversion",
+    "-Wdouble-promotion",
+  ]
+}
+
 config("with_debug") {
   cflags = [ "-g3", "-O0" ]
 }
