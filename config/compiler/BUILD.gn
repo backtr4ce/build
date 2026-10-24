@@ -6,6 +6,14 @@ config("with_warnings") {
   }
 }
 
+config("safety_warnings") {
+  if (is_linux) {
+    configs = [ "//build/config/gnu:safety_warnings" ]
+  } else if (is_win) {
+    configs = [ "//build/config/win:safety_warnings" ]
+  }
+}
+
 config("with_debug") {
   if (is_linux) {
     configs = [ "//build/config/gnu:with_debug" ]
