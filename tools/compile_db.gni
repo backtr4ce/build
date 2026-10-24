@@ -9,9 +9,22 @@ declare_args() {
 }
 
 template("compile_db") {
-  assert(defined(invoker.output), "compile_db() must specify an output file")
+  assert(defined(invoker.output), "compile_db(${target_name}) must specify output")
 
   _output = invoker.output
+  _targets = []
+
+  if (defined(invoker.deps)) {
+    assert(invoker.deps != [], "compile_db(${target_name}) must specify at least one target")
+
+    _selector = "${target_name}_targets"
+    group(_selector) {
+      deps = invoker.deps
+    }
+
+    _label = get_label_info(":${_selector}", "label_no_toolchain")
+    _targets = [ string_replace(_label, "//", "", 1) ]
+  }
 
   action(target_name) {
     script = ninja_script
@@ -24,6 +37,7 @@ template("compile_db") {
       rebase_path(root_build_dir, root_build_dir),
       "--output",
       rebase_path(_output, root_build_dir),
-    ]
+      "--targets",
+    ] + _targets
   }
 }

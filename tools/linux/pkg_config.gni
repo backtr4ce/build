@@ -4,8 +4,8 @@ declare_args() {
 }
 
 template("pkg_config") {
-  assert(defined(invoker.packages), "pkg_config requires packages")
-  assert(invoker.packages != [], "pkg_config requires at least one package")
+  assert(defined(invoker.packages), "pkg_config(${target_name}) requires packages")
+  assert(invoker.packages != [], "pkg_config(${target_name}) requires at least one package")
 
   _binary = pkg_config_bin
   if (string_replace(_binary, "/", "", 1) != _binary) {
