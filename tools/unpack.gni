@@ -2,7 +2,7 @@ declare_args() {
   unpack_script = "//build/tools/unpack.py"
 }
 
-# Unpacks a zip or tar archive at configure time; skipped while output_dir is non-empty.
+# Unpacks a zip or tar archive at configure time
 #
 # archive: Archive file to unpack.
 # output_dir: Destination directory.

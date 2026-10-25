@@ -1,38 +1,39 @@
 import argparse
 import hashlib
-import os
 import re
 import sys
 import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
+from pathlib import Path
 
-_ALLOWED_SCHEMES = ("http", "https", "file")
-_CHUNK_SIZE = 1024 * 1024
-_TIMEOUT_SECONDS = 60
+ALLOWED_SCHEMES = ("http", "https", "file")
+CHUNK_SIZE = 1024 * 1024
+TIMEOUT_SECONDS = 60
+SHA256_PATTERN = re.compile(r"[0-9a-f]{64}")
 
 
-def file_sha256(path: str) -> str:
+def file_sha256(path: Path) -> str:
     digest = hashlib.sha256()
-    with open(path, "rb") as file:
-        while chunk := file.read(_CHUNK_SIZE):
+    with path.open("rb") as file:
+        while chunk := file.read(CHUNK_SIZE):
             digest.update(chunk)
     return digest.hexdigest()
 
 
-def fetch(url: str, sha256: str, output: str) -> None:
-    directory = os.path.dirname(output) or "."
-    os.makedirs(directory, exist_ok=True)
+def fetch(url: str, sha256: str, output: Path) -> None:
+    output.parent.mkdir(parents=True, exist_ok=True)
 
-    descriptor, temporary = tempfile.mkstemp(
-        prefix=f".{os.path.basename(output)}.", suffix=".tmp", dir=directory
-    )
+    temporary = None
     try:
         digest = hashlib.sha256()
-        with os.fdopen(descriptor, "wb") as file:
-            with urllib.request.urlopen(url, timeout=_TIMEOUT_SECONDS) as response:
-                while chunk := response.read(_CHUNK_SIZE):
+        with tempfile.NamedTemporaryFile(
+            prefix=f".{output.name}.", suffix=".tmp", dir=output.parent, delete=False
+        ) as file:
+            temporary = Path(file.name)
+            with urllib.request.urlopen(url, timeout=TIMEOUT_SECONDS) as response:
+                while chunk := response.read(CHUNK_SIZE):
                     digest.update(chunk)
                     file.write(chunk)
 
@@ -42,30 +43,30 @@ def fetch(url: str, sha256: str, output: str) -> None:
                 f"sha256 mismatch for {url}:\nexpected {sha256}\nactual   {actual}"
             )
 
-        os.replace(temporary, output)
-    except BaseException:
-        if os.path.exists(temporary):
-            os.remove(temporary)
-        raise
+        temporary.replace(output)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
 
 
 def main(url: str, sha256: str, output: str) -> int:
     try:
         sha256 = sha256.lower()
-        if not re.fullmatch(r"[0-9a-f]{64}", sha256):
+        if not SHA256_PATTERN.fullmatch(sha256):
             raise ValueError(f"invalid sha256 {sha256!r}: expected 64 hex digits")
 
         scheme = urllib.parse.urlparse(url).scheme.lower()
-        if scheme not in _ALLOWED_SCHEMES:
+        if scheme not in ALLOWED_SCHEMES:
             raise ValueError(
                 f"unsupported URL scheme {scheme!r} in {url}: "
-                f"expected one of {', '.join(_ALLOWED_SCHEMES)}"
+                f"expected one of {', '.join(ALLOWED_SCHEMES)}"
             )
 
-        if os.path.isfile(output) and file_sha256(output) == sha256:
+        destination = Path(output)
+        if destination.is_file() and file_sha256(destination) == sha256:
             return 0
 
-        fetch(url, sha256, output)
+        fetch(url, sha256, destination)
     except urllib.error.URLError as error:
         print(f"download: cannot fetch {url}: {error}", file=sys.stderr)
         return 1
