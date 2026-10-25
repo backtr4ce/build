@@ -1,3 +1,5 @@
+"""Prints pkg-config compiler and linker flags as JSON."""
+
 import argparse
 import json
 import shlex
@@ -19,6 +21,10 @@ def run(binary: str, arguments: Sequence[str]) -> str:
 
 def main(binary: str, packages: list[str], ignore_libs: bool) -> int:
     try:
+        for package in packages:
+            if not package or package.startswith("-"):
+                raise ValueError(f"invalid package name {package!r}")
+
         run(binary, ["--print-errors", "--exists", "--", *packages])
 
         cflags_output = run(binary, ["--cflags", "--", *packages])

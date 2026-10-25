@@ -1,0 +1,45 @@
+import("//build/tools/unpack.gni")
+
+declare_args() {
+  download_script = "//build/tools/download.py"
+}
+
+# Downloads a file at configure time; skipped while output exists with the expected hash.
+#
+# url: http, https, or file URL.
+# sha256: Expected SHA-256 hash as 64 hex digits.
+# output: Destination file.
+template("download_file") {
+  assert(defined(invoker.url), "download_file(${target_name}) must specify url")
+  assert(defined(invoker.sha256), "download_file(${target_name}) must specify sha256")
+  assert(defined(invoker.output), "download_file(${target_name}) must specify output")
+
+  _args = [
+    "--url",
+    invoker.url,
+    "--sha256",
+    invoker.sha256,
+    "--output",
+    rebase_path(invoker.output),
+  ]
+
+  exec_script(download_script, _args)
+}
+
+# Downloads an archive with download_file, then unpacks it with unpack_archive.
+#
+# url, sha256: See download_file.
+# archive: Destination file for the download.
+# output_dir, strip_components: See unpack_archive.
+template("download_archive") {
+  assert(defined(invoker.archive), "download_archive(${target_name}) must specify archive")
+
+  download_file("${target_name}_download") {
+    forward_variables_from(invoker, [ "url", "sha256" ])
+    output = invoker.archive
+  }
+
+  unpack_archive("${target_name}_unpack") {
+    forward_variables_from(invoker, [ "archive", "output_dir", "strip_components" ])
+  }
+}

@@ -1,4 +1,5 @@
 import argparse
+import os
 import shlex
 import subprocess
 import sys
@@ -46,6 +47,13 @@ def apply_patch(binary: str, working_dir: str, patch_file: str) -> None:
 
 def main(binary: str, working_dir: str, patch_files: list[str]) -> int:
     try:
+        if not os.path.isdir(working_dir):
+            raise ValueError(f"working directory {working_dir} does not exist")
+
+        for patch_file in patch_files:
+            if not os.path.isfile(patch_file):
+                raise ValueError(f"patch file {patch_file} does not exist")
+
         for patch_file in patch_files:
             apply_patch(binary, working_dir, patch_file)
     except (OSError, ValueError, UnicodeError) as error:

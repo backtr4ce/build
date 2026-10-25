@@ -3,6 +3,11 @@ declare_args() {
   pkg_config_script = "//build/tools/linux/pkg_config.py"
 }
 
+# Creates a config from pkg-config flags queried at configure time.
+#
+# packages: Package names passed to pkg-config.
+# ignore_libs: (optional) Skip linker flags. Default false.
+# visibility: (optional) Forwarded to the generated config.
 template("pkg_config") {
   assert(defined(invoker.packages), "pkg_config(${target_name}) requires packages")
   assert(invoker.packages != [], "pkg_config(${target_name}) requires at least one package")
@@ -38,6 +43,7 @@ template("pkg_config") {
   }
 
   config(target_name) {
+    forward_variables_from(invoker, [ "visibility" ])
     cflags = _result.cflags
     ldflags = _ldflags
     libs = _libs

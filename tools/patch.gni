@@ -8,6 +8,10 @@ declare_args() {
     patch_script = "//build/tools/patch.py"
 }
 
+# Applies git patches at configure time; already applied patches are skipped.
+#
+# working_dir: Directory the patches apply to.
+# patch_files: Patch files, applied in order.
 template("patch") {
     assert(defined(invoker.working_dir), "patch(${target_name}) must specify working_dir")
     assert(defined(invoker.patch_files), "patch(${target_name}) must specify patch_files")

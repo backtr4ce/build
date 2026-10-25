@@ -1,0 +1,30 @@
+declare_args() {
+  unpack_script = "//build/tools/unpack.py"
+}
+
+# Unpacks a zip or tar archive at configure time; skipped while output_dir is non-empty.
+#
+# archive: Archive file to unpack.
+# output_dir: Destination directory.
+# strip_components: (optional) Leading path components to drop. Default 0.
+template("unpack_archive") {
+  assert(defined(invoker.archive), "unpack_archive(${target_name}) must specify archive")
+  assert(defined(invoker.output_dir), "unpack_archive(${target_name}) must specify output_dir")
+
+  _strip_components = 0
+  if (defined(invoker.strip_components)) {
+    _strip_components = invoker.strip_components
+  }
+  assert(_strip_components >= 0, "unpack_archive(${target_name}) strip_components must not be negative")
+
+  _args = [
+    "--archive",
+    rebase_path(invoker.archive),
+    "--output-dir",
+    rebase_path(invoker.output_dir),
+    "--strip-components",
+    "${_strip_components}",
+  ]
+
+  exec_script(unpack_script, _args)
+}

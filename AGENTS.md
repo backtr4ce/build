@@ -24,8 +24,8 @@ outside `build/`; build configuration here remains editable by consumers.
 - `config/compiler/BUILD.gn`: compiler configurations and baseline settings.
 - `config/gnu/` and `config/win/`: GNU-style and Windows-specific configurations.
 - `toolchain/`: GNU-style and Windows compiler templates and concrete toolchains.
-- `tools/`: GN helpers and Python scripts for compilation databases and Linux
-  package discovery.
+- `tools/`: GN helpers and Python scripts for compilation databases, Linux
+  package discovery, patching, file downloads, and archive unpacking.
 
 ## GN References & Verification
 
@@ -97,6 +97,17 @@ Inspect helper arguments with `python3 tools/compile_db.py --help` or
   targets are dead code. Apply platform-independent settings without redundant
   platform checks; use platform guards when behavior or flag support differs
   between selectable targets.
+- Document each template in a short Doxygen-style block: a one-line summary,
+  a blank `#` line, then one `# name: description` line per input, marking
+  optional inputs and their defaults. Do not narrate code; add inline comments
+  only for non-obvious reasons.
+- Build long argument lists in an `_args` variable before calling a function
+  such as `exec_script`, instead of aligning continuation lines.
+- Assert in templates that required inputs are defined, required lists are
+  non-empty, and simple bounds hold, using messages such as
+  `name(${target_name}) must specify field`.
+- Forward `visibility` into targets a template declares with
+  `forward_variables_from(invoker, [ "visibility" ])`.
 
 ## Python Style & Tooling
 
@@ -108,6 +119,12 @@ Follow the helpers in `tools/`:
   Pass explicit typed values to `main`, not an argparse namespace. Imports must
   not execute the CLI or launch subprocesses.
 - Prefer standard-library modules and straightforward functions.
+- Give each script a one-line module docstring. Document non-trivial functions
+  with a short docstring and `Args:`, `Returns:`, or `Raises:` sections only
+  where they add information. Skip trivial helpers and `main`.
+- Validate arguments and filesystem state before doing work, since scripts can
+  run outside GN. On invalid input, print a `tool: message` diagnostic to
+  stderr, exit nonzero, and leave no side effects.
 - Pass argument lists to subprocesses without a shell. Handle failures through
   `check=True` or return-code inspection. Catch specific expected exceptions,
   preserve useful diagnostics on stderr, and exit nonzero on failure. Reserve

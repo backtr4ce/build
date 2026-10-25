@@ -1,12 +1,27 @@
 import argparse
+import os
 import subprocess
 import sys
+
+
+def validate(build_dir: str, output: str, targets: list[str]) -> None:
+    if not os.path.isdir(build_dir):
+        raise ValueError(f"build directory {build_dir} does not exist")
+
+    output_parent = os.path.dirname(output) or "."
+    if not os.path.isdir(output_parent):
+        raise ValueError(f"output directory {output_parent} does not exist")
+
+    if any(not target for target in targets):
+        raise ValueError("targets must not be empty")
 
 
 def main(ninja_bin: str, build_dir: str, output: str, targets: list[str]) -> int:
     tool = "compdb-targets" if targets else "compdb"
 
     try:
+        validate(build_dir, output, targets)
+
         result = subprocess.run(
             [
                 ninja_bin,
@@ -33,7 +48,7 @@ def main(ninja_bin: str, build_dir: str, output: str, targets: list[str]) -> int
         with open(output, "wb") as f:
             f.write(result.stdout)
 
-    except OSError as error:
+    except (OSError, ValueError) as error:
         print(f"compile_db: {error}", file=sys.stderr)
         return 1
 

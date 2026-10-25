@@ -8,6 +8,11 @@ declare_args() {
   ninja_script = "//build/tools/compile_db.py"
 }
 
+# Writes a compilation database by running `ninja -t compdb` at build time.
+#
+# output: Destination JSON file.
+# deps: (optional) Targets to restrict the database to. Default: all targets.
+# visibility: (optional) Forwarded to the generated targets.
 template("compile_db") {
   assert(defined(invoker.output), "compile_db(${target_name}) must specify output")
 
@@ -20,6 +25,7 @@ template("compile_db") {
     _selector = "${target_name}_targets"
     group(_selector) {
       deps = invoker.deps
+      visibility = [ ":${target_name}" ]
     }
 
     _label = get_label_info(":${_selector}", "label_no_toolchain")
@@ -27,6 +33,7 @@ template("compile_db") {
   }
 
   action(target_name) {
+    forward_variables_from(invoker, [ "visibility" ])
     script = ninja_script
 
     outputs = [ _output ]
