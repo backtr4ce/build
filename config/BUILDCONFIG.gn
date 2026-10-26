@@ -1,13 +1,13 @@
-declare_args() {
-  is_debug = true
-}
-
 if(target_os == "") {
   target_os = host_os
 }
 
 if(target_cpu == "") {
   target_cpu = host_cpu
+}
+
+declare_args() {
+  is_debug = true
 }
 
 _use_toolchain = ""

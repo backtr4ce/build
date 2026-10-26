@@ -1,3 +1,8 @@
+declare_args() {
+  specific_cpu = "native"
+  tune_instructions = false
+}
+
 config("compiler") {
   asmflags = [ "-fPIC" ]
   cflags = [
@@ -32,6 +37,10 @@ config("with_release") {
     "-ffunction-sections",
     "-fdata-sections",
   ]
+
+  if (tune_instructions) {
+    cflags += [ "-march=${specific_cpu}" ]
+  }
 
   ldflags = [ "-Wl,--gc-sections" ]
 }
