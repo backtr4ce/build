@@ -23,6 +23,7 @@ config("safety_warnings") {
     "-Wconversion",
     "-Wsign-conversion",
     "-Wdouble-promotion",
+    "-Wimplicit-fallthrough",
   ]
 }
 

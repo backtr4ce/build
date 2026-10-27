@@ -14,11 +14,12 @@ config("with_warnings") {
 
 config("safety_warnings") {
   cflags = [
-    "/w44244",
-    "/w44267",
-    "/w44365",
-    "/w44245",
-    "/w44389",
+    "/w44244",  # -Wconversion
+    "/w44267",  # -Wconversion
+    "/w44365",  # -Wsign-conversion
+    "/w44245",  # -Wsign-conversion
+    "/w44389",  # -Wsign-compare
+    "/w15262",  # -Wimplicit-fallthrough
   ]
 }
 
