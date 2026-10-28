@@ -53,6 +53,7 @@ template("cl_toolchain") {
       rspfile_content = "{{defines}} {{include_dirs}} ${_cflags} {{cflags_c}}"
 
       depsformat = "msvc"
+      precompiled_header_type = "msvc"
 
       description = "CC {{output}}"
       outputs = [ "${_object_directory}/{{source_name_part}}.obj" ]
@@ -63,6 +64,7 @@ template("cl_toolchain") {
       rspfile_content = "{{defines}} {{include_dirs}} ${_cflags} {{cflags_cc}}"
 
       depsformat = "msvc"
+      precompiled_header_type = "msvc"
 
       description = "CXX {{output}}"
       outputs = [ "${_object_directory}/{{source_name_part}}.obj" ]
@@ -97,6 +99,7 @@ template("cl_toolchain") {
 
       description = "SOLINK ${_dllfile}"
       default_output_extension = ".dll"
+
       outputs = [ _dllfile, _implib ]
       link_output = _implib
       depend_output = _implib

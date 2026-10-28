@@ -49,6 +49,7 @@ template("gnu_toolchain") {
 
       depfile = "${_depfile_name}"
       depsformat = "gcc"
+      precompiled_header_type = "gcc"
 
       description = "CC {{output}}"
       outputs = [ "${_object_directory}/{{source_name_part}}.o" ]
@@ -60,6 +61,7 @@ template("gnu_toolchain") {
 
       depfile = "${_depfile_name}"
       depsformat = "gcc"
+      precompiled_header_type = "gcc"
 
       description = "CXX {{output}}"
       outputs = [ "${_object_directory}/{{source_name_part}}.o" ]
