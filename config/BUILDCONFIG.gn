@@ -8,6 +8,9 @@ if(target_cpu == "") {
 
 declare_args() {
   is_debug = true
+  use_ubsan = false
+  use_asan = false
+  use_tsan = false
 }
 
 _use_toolchain = ""

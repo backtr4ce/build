@@ -1,0 +1,43 @@
+config("asan") {
+    cflags = []
+    ldflags = []
+
+    if (is_linux) {
+        cflags += [
+            "-fsanitize=address",
+            "-fno-omit-frame-pointer",
+        ]
+
+        ldflags += [ "-fsanitize=address" ]
+    } else if (is_win) {
+        cflags += [ "/fsanitize=address" ]
+    }
+}
+
+config("ubsan") {
+    cflags = []
+    ldflags = []
+
+    if (is_linux) {
+        cflags += [
+            "-fsanitize=undefined",
+            "-fno-sanitize-recover=undefined"
+        ]
+
+        ldflags += [ "-fsanitize=undefined" ]
+    }
+}
+
+config("tsan") {
+    cflags = []
+    ldflags = []
+
+    if (is_linux) {
+        cflags += [
+            "-fsanitize=thread",
+            "-fno-sanitize-recover=thread"
+        ]
+
+        ldflags += [ "-fsanitize=thread" ]
+    }
+}
