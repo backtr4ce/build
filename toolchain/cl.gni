@@ -91,9 +91,8 @@ template("cl_toolchain") {
     }
 
     tool("solink") {
-      _dllfile_base = "{{output_dir}}/{{target_output_name}}"
-      _dllfile = "${_dllfile_base}{{output_extension}}"
-      _implib = "${_dllfile_base}.lib"
+      _dllfile = "{{output_dir}}/{{target_output_name}}{{output_extension}}"
+      _implib = "${_dllfile}.lib"
       rspfile = "${_dllfile}.rsp"
 
       command = "\"${_ld}\" /NOLOGO /DLL /OUT:\"${_dllfile}\" /IMPLIB:\"${_implib}\" @\"${rspfile}\""
