@@ -123,16 +123,4 @@ config("baseline") {
   } else {
     configs += [ ":with_release" ]
   }
-
-  if (use_asan) {
-    configs += [ "//build/config/sanitizer:asan" ]
-  }
-
-  if (use_ubsan) {
-    configs += [ "//build/config/sanitizer:ubsan" ]
-  }
-
-  if (use_tsan) {
-    configs += [ "//build/config/sanitizer:tsan" ]
-  }
 }

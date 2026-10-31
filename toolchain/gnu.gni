@@ -23,6 +23,8 @@ template("gnu_toolchain") {
   _ar = invoker.ar
 
   toolchain(target_name) {
+    forward_variables_from(invoker, [ "toolchain_args" ])
+
     lib_switch = "-l"
     lib_dir_switch = "-L"
 
@@ -122,6 +124,8 @@ template("clang_toolchain") {
   _ldflags = string_join(" ", _init_flags + [ "-fuse-ld=lld" ])
 
   gnu_toolchain(target_name) {
+    forward_variables_from(invoker, [ "toolchain_args" ])
+
     cc = "clang"
     cxx = "clang++"
     ar = "llvm-ar"

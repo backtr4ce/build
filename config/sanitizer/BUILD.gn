@@ -14,6 +14,16 @@ config("asan") {
     }
 }
 
+config("lsan") {
+    cflags = []
+    ldflags = []
+
+    if (is_linux) {
+        cflags += [ "-fsanitize=leak" ]
+        ldflags += [ "-fsanitize=leak" ]
+    }
+}
+
 config("ubsan") {
     cflags = []
     ldflags = []

@@ -3,16 +3,36 @@ import("//build/toolchain/cl.gni")
 
 clang_toolchain("linux_x64") {
   target = "x86_64-linux-gnu"
+
+  toolchain_args = {
+    target_cpu = "x64"
+    target_os = "linux"
+  }
 }
 
 clang_toolchain("linux_x86") {
   target = "i686-linux-gnu"
+
+  toolchain_args = {
+    target_cpu = "x86"
+    target_os = "linux"
+  }
 }
 
 clang_cl_toolchain("win_x64") {
   machine = "X64"
+
+  toolchain_args = {
+    target_cpu = "x64"
+    target_os = "win"
+  }
 }
 
 clang_cl_toolchain("win_x86") {
   machine = "X86"
+
+  toolchain_args = {
+    target_cpu = "x86"
+    target_os = "win"
+  }
 }
