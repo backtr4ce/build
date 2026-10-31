@@ -114,6 +114,13 @@ template("cl_toolchain") {
       default_output_extension = ".exe"
       outputs = [ "{{output_dir}}/{{target_output_name}}{{output_extension}}" ]
     }
+
+    tool("copy") {
+      _script = rebase_path(copy_script, root_build_dir)
+      command = "\"${python_path}\" \"${_script}\" --source {{source}} --output {{output}}"
+      description = "COPY {{output}}"
+      rspfile = ""
+    }
   }
 }
 

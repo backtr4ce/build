@@ -7,6 +7,8 @@ if(target_cpu == "") {
 }
 
 declare_args() {
+  copy_script = "//build/tools/copy_files.py"
+
   is_debug = true
   use_ubsan = false
   use_asan = false

@@ -1,3 +1,5 @@
+"""Download a file and verify its SHA-256 hash."""
+
 import argparse
 import hashlib
 import re
@@ -49,7 +51,7 @@ def fetch(url: str, sha256: str, output: Path) -> None:
             temporary.unlink(missing_ok=True)
 
 
-def main(url: str, sha256: str, output: str) -> int:
+def main(url: str, sha256: str, output: Path) -> int:
     try:
         sha256 = sha256.lower()
         if not SHA256_PATTERN.fullmatch(sha256):
@@ -62,11 +64,10 @@ def main(url: str, sha256: str, output: str) -> int:
                 f"expected one of {', '.join(ALLOWED_SCHEMES)}"
             )
 
-        destination = Path(output)
-        if destination.is_file() and file_sha256(destination) == sha256:
+        if output.is_file() and file_sha256(output) == sha256:
             return 0
 
-        fetch(url, sha256, destination)
+        fetch(url, sha256, output)
     except urllib.error.URLError as error:
         print(f"download: cannot fetch {url}: {error}", file=sys.stderr)
         return 1
@@ -81,7 +82,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--url", required=True)
     parser.add_argument("--sha256", required=True)
-    parser.add_argument("--output", required=True)
+    parser.add_argument("--output", type=Path, required=True)
     options = parser.parse_args()
 
     sys.exit(main(options.url, options.sha256, options.output))

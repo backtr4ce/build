@@ -98,6 +98,13 @@ template("gnu_toolchain") {
       description = "LINK {{output}}"
       outputs = [ "{{output_dir}}/{{target_output_name}}" ]
     }
+
+    tool("copy") {
+      _script = rebase_path(copy_script, root_build_dir)
+      command = "\"${python_path}\" \"${_script}\" --source {{source}} --output {{output}}"
+      description = "COPY {{output}}"
+      rspfile = ""
+    }
   }
 }
 

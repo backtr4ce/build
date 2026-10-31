@@ -50,9 +50,10 @@ references when available, not required files in a consumer checkout.
 
 **Test uncertain claims instead of trusting model memory or documentation
 silence.** Before declaring a construct invalid or changing it on that basis,
-make a minimal reproduction outside this repository. Run `gn gen`, inspect the
-Ninja rules, and run Ninja when execution matters. Record the GN version, result,
-and limitations. If verification is unavailable, state the uncertainty.
+make a minimal reproduction in the gitignored `out/` directory or outside this
+repository. Run `gn gen`, inspect the Ninja rules, and run Ninja when execution
+matters. Record the GN version, result, and limitations. If verification is
+unavailable, state the uncertainty.
 
 Shared fields such as `rspfile` intentionally live inside `toolchain()` and
 apply to nested `tool()` blocks. Do not duplicate or underscore-prefix these
@@ -61,15 +62,20 @@ pattern unless a reproduction demonstrates a problem.
 
 ## Development & Validation
 
-The missing `.gn` is intentional. **Do not create `.gn` files or build output
-directories inside this shared build tree.** Consumers own their entry points,
-targets, and output directories.
+The missing root `.gn` is intentional. Consumers own their entry points,
+targets, and output directories. **Keep temporary `.gn` files, test projects,
+and build output directories under the gitignored `out/` directory or outside
+this repository.** Do not create them elsewhere in this shared build tree.
 
-Validate through an existing consumer or a temporary workspace outside this
-repository, for example one created with `mktemp -d`. A temporary consumer may
-have its own `.gn` and test targets, expose this repository as `build/`, and run
-`gn gen` and Ninja. Keep harness files and generated outputs outside this tree;
-follow an existing consumer's instructions when using it.
+Validate through an existing consumer or a temporary workspace, preferably
+under `out/`, or outside this repository, for example one created with `mktemp -d`.
+A temporary consumer may have its own `.gn` and test targets, expose this
+repository as `build/`, and run `gn gen` and Ninja. Keep harness files, logs,
+and generated outputs in that workspace; follow an existing consumer's
+instructions when using it.
+
+Files under `out/` may be retained between tests for inspection and reuse;
+cleanup is not required. Use separate subdirectories when tests need isolation.
 
 Use source inspection and static checks here. For functional changes, exercise
 affected helpers and representative consumer targets, configurations, and

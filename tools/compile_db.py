@@ -1,22 +1,24 @@
+"""Write a compilation database using Ninja."""
+
 import argparse
-import os
 import subprocess
 import sys
+from pathlib import Path
 
 
-def validate(build_dir: str, output: str, targets: list[str]) -> None:
-    if not os.path.isdir(build_dir):
+def validate(build_dir: Path, output: Path, targets: list[str]) -> None:
+    if not build_dir.is_dir():
         raise ValueError(f"build directory {build_dir} does not exist")
 
-    output_parent = os.path.dirname(output) or "."
-    if not os.path.isdir(output_parent):
+    output_parent = output.parent
+    if not output_parent.is_dir():
         raise ValueError(f"output directory {output_parent} does not exist")
 
     if any(not target for target in targets):
         raise ValueError("targets must not be empty")
 
 
-def main(ninja_bin: str, build_dir: str, output: str, targets: list[str]) -> int:
+def main(ninja_bin: str, build_dir: Path, output: Path, targets: list[str]) -> int:
     tool = "compdb-targets" if targets else "compdb"
 
     try:
@@ -45,7 +47,7 @@ def main(ninja_bin: str, build_dir: str, output: str, targets: list[str]) -> int
             )
             return 1
 
-        with open(output, "wb") as f:
+        with output.open("wb") as f:
             f.write(result.stdout)
 
     except (OSError, ValueError) as error:
@@ -58,8 +60,8 @@ def main(ninja_bin: str, build_dir: str, output: str, targets: list[str]) -> int
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--binary", required=True)
-    parser.add_argument("--build-dir", required=True)
-    parser.add_argument("--output", required=True)
+    parser.add_argument("--build-dir", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--targets", nargs="*", required=True)
     args = parser.parse_args()
 

@@ -1,3 +1,5 @@
+"""Unpack an archive into a destination directory."""
+
 import argparse
 import hashlib
 import shutil
@@ -114,29 +116,27 @@ def unpack(archive: Path, output_dir: Path, strip_components: int, state: str) -
             shutil.rmtree(staging, ignore_errors=True)
 
 
-def main(archive: str, output_dir: str, strip_components: int) -> int:
+def main(archive: Path, output_dir: Path, strip_components: int) -> int:
     try:
         if strip_components < 0:
             raise ValueError(
                 f"strip components must not be negative: {strip_components}"
             )
 
-        output = Path(output_dir)
-        if output.is_symlink() or (output.exists() and not output.is_dir()):
+        if output_dir.is_symlink() or (output_dir.exists() and not output_dir.is_dir()):
             raise ValueError(
                 f"output directory {output_dir} exists and is not a directory"
             )
 
-        source = Path(archive)
-        state = archive_state(source, strip_components)
-        if output.is_dir():
-            stamp = output / STAMP
+        state = archive_state(archive, strip_components)
+        if output_dir.is_dir():
+            stamp = output_dir / STAMP
             if stamp.is_file():
                 with stamp.open(encoding="utf-8") as file:
                     if file.read() == state:
                         return 0
 
-        unpack(source, output, strip_components, state)
+        unpack(archive, output_dir, strip_components, state)
     except (OSError, ValueError, tarfile.TarError, zipfile.BadZipFile) as error:
         print(f"unpack: {error}", file=sys.stderr)
         return 1
@@ -146,8 +146,8 @@ def main(archive: str, output_dir: str, strip_components: int) -> int:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--archive", required=True)
-    parser.add_argument("--output-dir", required=True)
+    parser.add_argument("--archive", type=Path, required=True)
+    parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--strip-components", type=int, default=0)
     options = parser.parse_args()
 
