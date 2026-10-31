@@ -9,8 +9,6 @@ config("asan") {
         ]
 
         ldflags += [ "-fsanitize=address" ]
-    } else if (is_win) {
-        cflags += [ "/fsanitize=address" ]
     }
 }
 
