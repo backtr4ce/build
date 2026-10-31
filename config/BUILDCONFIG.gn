@@ -10,9 +10,6 @@ declare_args() {
   copy_script = "//build/tools/copy_files.py"
 
   is_debug = true
-  use_ubsan = false
-  use_asan = false
-  use_tsan = false
 }
 
 _use_toolchain = ""
