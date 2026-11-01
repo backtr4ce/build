@@ -6,17 +6,21 @@ if(target_cpu == "") {
   target_cpu = host_cpu
 }
 
-declare_args() {
-  copy_script = "//build/tools/copy_files.py"
-
-  is_debug = true
-}
-
 is_linux = target_os == "linux"
 is_win = target_os == "win"
 
 is_x86 = target_cpu == "x86"
 is_x64 = target_cpu == "x64"
+
+declare_args() {
+  is_debug = true
+
+  if (is_win) {
+    host_exe_extension = ".exe"
+  } else {
+    host_exe_extension = ""
+  }
+}
 
 _use_toolchain = ""
 

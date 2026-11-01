@@ -1,7 +1,4 @@
-declare_args() {
-  pkg_config_bin = "pkgconf"
-  pkg_config_script = "//build/tools/linux/pkg_config.py"
-}
+import("//build/toolchain/binaries.gni")
 
 # Creates a config from pkg-config flags queried at configure time.
 #
@@ -26,7 +23,7 @@ template("pkg_config") {
     _args += [ "--ignore-libs" ]
   }
 
-  _result = exec_script(pkg_config_script, _args, "json")
+  _result = exec_script("//build/tools/linux/pkg_config.py", _args, "json")
 
   _libs = []
   _lib_dirs = []

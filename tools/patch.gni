@@ -1,12 +1,4 @@
-declare_args() {
-    if (host_os == "win") {
-        git_bin = "git.exe"
-    } else {
-        git_bin = "git"
-    }
-
-    patch_script = "//build/tools/patch.py"
-}
+import("//build/toolchain/binaries.gni")
 
 # Applies git patches at configure time; already applied patches are skipped.
 #
@@ -34,5 +26,5 @@ template("patch") {
         _args += [ "--patch", _patch_file ]
     }
 
-    exec_script(patch_script, _args, "", _patch_files)
+    exec_script("//build/tools/patch.py", _args, "", _patch_files)
 }

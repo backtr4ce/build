@@ -1,12 +1,4 @@
-declare_args() {
-  if (host_os == "win") {
-    ninja_bin = "ninja.exe"
-  } else {
-    ninja_bin = "ninja"
-  }
-
-  ninja_script = "//build/tools/compile_db.py"
-}
+import("//build/toolchain/binaries.gni")
 
 # Writes a compilation database by running `ninja -t compdb` at build time.
 #
@@ -34,7 +26,7 @@ template("compile_db") {
 
   action(target_name) {
     forward_variables_from(invoker, [ "visibility" ])
-    script = ninja_script
+    script = "//build/tools/compile_db.py"
 
     outputs = [ _output ]
     args = [

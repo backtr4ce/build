@@ -1,7 +1,3 @@
-declare_args() {
-  unpack_script = "//build/tools/unpack.py"
-}
-
 # Unpacks a zip or tar archive at configure time
 #
 # archive: Archive file to unpack.
@@ -26,5 +22,5 @@ template("unpack_archive") {
     "${_strip_components}",
   ]
 
-  exec_script(unpack_script, _args)
+  exec_script("//build/tools/unpack.py", _args)
 }

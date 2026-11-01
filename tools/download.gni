@@ -1,9 +1,5 @@
 import("//build/tools/unpack.gni")
 
-declare_args() {
-  download_script = "//build/tools/download.py"
-}
-
 # Downloads a file at configure time; skipped while output exists with the expected hash.
 #
 # url: http, https, or file URL.
@@ -23,7 +19,7 @@ template("download_file") {
     rebase_path(invoker.output),
   ]
 
-  exec_script(download_script, _args)
+  exec_script("//build/tools/download.py", _args)
 }
 
 # Downloads an archive with download_file, then unpacks it with unpack_archive.

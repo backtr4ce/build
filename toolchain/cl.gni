@@ -1,3 +1,14 @@
+declare_args() {
+  clang_cl_bin = "clang-cl${executable_extension}"
+  rc_bin = "rc${executable_extension}"
+
+  ml_bin = "ml${executable_extension}"
+  ml64_bin = "ml64${executable_extension}"
+
+  lib_bin = "lib${executable_extension}"
+  link_bin = "link${executable_extension}"
+}
+
 template("cl_toolchain") {
   assert(defined(invoker.ml), "cl_toolchain() must specify an assembler")
   assert(defined(invoker.cl), "cl_toolchain() must specify a compiler")
@@ -117,7 +128,7 @@ template("cl_toolchain") {
     }
 
     tool("copy") {
-      _script = rebase_path(copy_script, root_build_dir)
+      _script = rebase_path("//build/tools/copy_files.py", root_build_dir)
       command = "\"${python_path}\" \"${_script}\" --source {{source}} --output {{output}}"
       description = "COPY {{output}}"
       rspfile = ""
@@ -134,10 +145,10 @@ template("clang_cl_toolchain") {
 
   if (invoker.machine == "X64") {
     _target = "x86_64-pc-windows-msvc"
-    _ml = "ml64.exe"
+    _ml = ml64_bin
   } else if (invoker.machine == "X86") {
     _target = "i686-pc-windows-msvc"
-    _ml = "ml.exe"
+    _ml = ml_bin
     _asmflags_init = "/coff"
   } else {
     assert(false, "Unsupported Windows machine: " + invoker.machine)
@@ -149,11 +160,14 @@ template("clang_cl_toolchain") {
   cl_toolchain(target_name) {
     forward_variables_from(invoker, [ "toolchain_args" ])
 
+    cl = clang_cl_bin
+    rc = rc_bin
+
     ml = _ml
-    cl = "clang-cl"
-    ar = "lib.exe"
-    ld = "link.exe"
-    rc = "rc.exe"
+
+    ar = lib_bin
+    ld = link_bin
+
     asmflags_init = _asmflags_init
     cflags_init = _cflags
     arflags_init = _ldflags

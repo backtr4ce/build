@@ -1,3 +1,10 @@
+declare_args() {
+  clang_bin = "clang${executable_extension}"
+  clangxx_bin = "clang++${executable_extension}"
+
+  llvm_ar_bin = "llvm-ar${executable_extension}"
+}
+
 template("gnu_toolchain") {
   assert(defined(invoker.cc), "gnu_toolchain() must specify a C compiler")
   assert(defined(invoker.cxx), "gnu_toolchain() must specify a C++ compiler")
@@ -102,7 +109,7 @@ template("gnu_toolchain") {
     }
 
     tool("copy") {
-      _script = rebase_path(copy_script, root_build_dir)
+      _script = rebase_path("//build/tools/copy_files.py", root_build_dir)
       command = "\"${python_path}\" \"${_script}\" --source {{source}} --output {{output}}"
       description = "COPY {{output}}"
       rspfile = ""
@@ -126,9 +133,10 @@ template("clang_toolchain") {
   gnu_toolchain(target_name) {
     forward_variables_from(invoker, [ "toolchain_args" ])
 
-    cc = "clang"
-    cxx = "clang++"
-    ar = "llvm-ar"
+    cc = "\"${clang_bin}\""
+    cxx = "\"${clangxx_bin}\""
+
+    ar = "\"${llvm_ar_bin}\""
     asmflags_init = _cflags
     cflags_init = _cflags
     ldflags_init = _ldflags

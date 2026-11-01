@@ -1,0 +1,5 @@
+declare_args() {
+  git_bin = "git${executable_extension}"
+  ninja_bin = "ninja${executable_extension}"
+  pkg_config_bin = "pkgconf${executable_extension}"
+}
