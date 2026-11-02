@@ -1,12 +1,12 @@
 declare_args() {
-  clang_cl_bin = "clang-cl${executable_extension}"
-  rc_bin = "rc${executable_extension}"
+  clang_cl_bin = "clang-cl${host_exe_extension}"
+  rc_bin = "rc${host_exe_extension}"
 
-  ml_bin = "ml${executable_extension}"
-  ml64_bin = "ml64${executable_extension}"
+  ml_bin = "ml${host_exe_extension}"
+  ml64_bin = "ml64${host_exe_extension}"
 
-  lib_bin = "lib${executable_extension}"
-  link_bin = "link${executable_extension}"
+  lib_bin = "lib${host_exe_extension}"
+  link_bin = "link${host_exe_extension}"
 }
 
 template("cl_toolchain") {

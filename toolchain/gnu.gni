@@ -1,8 +1,8 @@
 declare_args() {
-  clang_bin = "clang${executable_extension}"
-  clangxx_bin = "clang++${executable_extension}"
+  clang_bin = "clang${host_exe_extension}"
+  clangxx_bin = "clang++${host_exe_extension}"
 
-  llvm_ar_bin = "llvm-ar${executable_extension}"
+  llvm_ar_bin = "llvm-ar${host_exe_extension}"
 }
 
 template("gnu_toolchain") {
