@@ -2,7 +2,7 @@ import("//build/toolchain/gnu.gni")
 import("//build/toolchain/cl.gni")
 
 clang_toolchain("linux_x64") {
-  target = "x86_64-linux-gnu"
+  target = "x86_64-unknown-linux-gnu"
 
   toolchain_args = {
     target_cpu = "x64"
@@ -11,7 +11,7 @@ clang_toolchain("linux_x64") {
 }
 
 clang_toolchain("linux_x86") {
-  target = "i686-linux-gnu"
+  target = "i686-unknown-linux-gnu"
 
   toolchain_args = {
     target_cpu = "x86"

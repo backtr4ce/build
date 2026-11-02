@@ -7,21 +7,21 @@ if (target_cpu == "") {
   target_cpu = host_cpu
 }
 
-is_linux = target_os == "linux"
-is_win = target_os == "win"
-
-is_x86 = target_cpu == "x86"
-is_x64 = target_cpu == "x64"
-
 declare_args() {
   is_debug = true
 
-  if (is_win) {
+  if (host_os == "win") {
     host_exe_extension = ".exe"
   } else {
     host_exe_extension = ""
   }
 }
+
+is_linux = target_os == "linux"
+is_win = target_os == "win"
+
+is_x86 = target_cpu == "x86"
+is_x64 = target_cpu == "x64"
 
 host_toolchain = ""
 

@@ -1,3 +1,5 @@
+import("//build/toolchain/rust.gni")
+
 declare_args() {
   clang_bin = "clang${host_exe_extension}"
   clangxx_bin = "clang++${host_exe_extension}"
@@ -9,6 +11,9 @@ template("gnu_toolchain") {
   assert(defined(invoker.cc), "gnu_toolchain() must specify a C compiler")
   assert(defined(invoker.cxx), "gnu_toolchain() must specify a C++ compiler")
   assert(defined(invoker.ar), "gnu_toolchain() must specify an archiver")
+  assert(defined(invoker.rustc), "gnu_toolchain() must specify a Rust compiler")
+  assert(defined(invoker.rust_linker), "gnu_toolchain() must specify a Rust linker")
+  assert(defined(invoker.dyn_output_extension), "gnu_toolchain() must specify a dynamic output extension")
 
   _asmflags = "{{asmflags}}"
   if (defined(invoker.asmflags_init)) {
@@ -25,9 +30,18 @@ template("gnu_toolchain") {
     _ldflags = string_join(" ", [invoker.ldflags_init, _ldflags])
   }
 
+  _rustflags = "{{rustflags}}"
+  if (defined(invoker.rustflags_init)) {
+    _rustflags = string_join(" ", [invoker.rustflags_init, _rustflags])
+  }
+
   _cc = invoker.cc
   _cxx = invoker.cxx
   _ar = invoker.ar
+  _rustc = invoker.rustc
+  _rust_linker = invoker.rust_linker
+
+  _dyn_output_extension = invoker.dyn_output_extension
 
   toolchain(target_name) {
     forward_variables_from(invoker, [ "toolchain_args" ])
@@ -92,20 +106,94 @@ template("gnu_toolchain") {
       _sofile = "{{output_dir}}/${_soname}"
 
       command = "${_cxx} -shared -Wl,-soname=${_soname} -o {{output}} @${rspfile}"
-      rspfile_content = "${_ldflags} {{inputs}} {{solibs}} {{libs}}"
+      rspfile_content = "${_ldflags} {{inputs}} {{solibs}} {{libs}} {{rlibs}}"
 
       description = "SOLINK {{output}}"
-      default_output_extension = ".so"
+      default_output_extension = _dyn_output_extension
       output_prefix = "lib"
       outputs = [ _sofile ]
     }
 
     tool("link") {
       command = "${_cxx} -o {{output}} @${rspfile}"
-      rspfile_content = "${_ldflags} {{inputs}} {{solibs}} {{libs}}"
+      rspfile_content = "${_ldflags} {{inputs}} {{solibs}} {{libs}} {{rlibs}}"
 
       description = "LINK {{output}}"
       outputs = [ "{{output_dir}}/{{target_output_name}}" ]
+    }
+
+    _rust_script_path = "//build/tools/rust/rustc_wrapper.py"
+    _rust_script = rebase_path(_rust_script_path, root_build_dir)
+
+    _flag_args = [
+      rustc_common_args,
+      _rustflags,
+      "-Clinker=\"${_rust_linker}\"",
+      "{{rustdeps}}",
+      "{{externs}}",
+    ]
+    _rust_flags = string_join(" ", _flag_args)
+
+    foreach(_rust_spec, rust_tool_specs) {
+      tool(_rust_spec.name) {
+        # Override the inherited {{output}}.rsp, which becomes an invalid path when Rust has multiple outputs.
+        rspfile = "{{target_out_dir}}/{{label_name}}.rsp"
+        rspfile_content = _rust_flags
+
+        depfile = "${_rust_spec.output}.d"
+        inputs = [ _rust_script_path ]
+
+        _wrapper_args = [
+          "\"${python_path}\"",
+          "\"${_rust_script}\"",
+          "--binary=\"${_rustc}\"",
+          "--rsp=${rspfile}",
+        ]
+        _rust_wrapper = string_join(" ", _wrapper_args)
+
+        _rust_emit = "dep-info=${depfile},link"
+        if (defined(_rust_spec.metadata)) {
+          _rust_emit += ",metadata=${_rust_spec.metadata}"
+        }
+
+        _rust_ldflags = ""
+        if (_rust_spec.use_ldflags) {
+          _rust_ldflags = _ldflags
+        }
+
+        _args = [
+          _rust_wrapper,
+          "--depfile=${depfile}",
+          "--emit=${_rust_emit}",
+          "-o ${_rust_spec.output}",
+          "-- {{source}} LDFLAGS ${_rust_ldflags} RUSTENV {{rustenv}}",
+        ]
+        command = string_join(" ", _args)
+
+        description = _rust_spec.description
+
+        default_output_dir = _rust_spec.output_dir
+        default_output_extension = ""
+        output_prefix = ""
+
+        if (_rust_spec.name == "rust_staticlib") {
+          default_output_extension = ".a"
+          output_prefix = "lib"
+        } else if (_rust_spec.name == "rust_rlib") {
+          default_output_extension = ".rlib"
+        } else if (defined(_rust_spec.shared)) {
+          default_output_extension = _dyn_output_extension
+          output_prefix = "lib"
+        }
+
+        outputs = [ _rust_spec.output ]
+
+        if (defined(_rust_spec.metadata)) {
+          outputs += [ _rust_spec.metadata ]
+        }
+
+        outputs += [ "${rspfile}.rust" ]
+      }
     }
 
     tool("copy") {
@@ -120,7 +208,13 @@ template("gnu_toolchain") {
 template("clang_toolchain") {
   assert(defined(invoker.target), "clang_toolchain() must specify a target")
 
-  _init_flags = [ "--target=${invoker.target}" ]
+  _dyn_output_extension = ".so"
+  if (defined(invoker.dyn_output_extension)) {
+    _dyn_output_extension = invoker.dyn_output_extension
+  }
+
+  _target_flag = "--target=${invoker.target}"
+  _init_flags = [ _target_flag ]
 
   if (defined(invoker.sysroot)) {
     _sysroot_rebased = rebase_path(invoker.sysroot, root_build_dir, "//")
@@ -135,10 +229,17 @@ template("clang_toolchain") {
 
     cc = "\"${clang_bin}\""
     cxx = "\"${clangxx_bin}\""
-
     ar = "\"${llvm_ar_bin}\""
+
+    # The wrapper passes this path directly to subprocess without shell quotes.
+    rustc = rustc_bin
+    rust_linker = clangxx_bin
+
     asmflags_init = _cflags
     cflags_init = _cflags
     ldflags_init = _ldflags
+    rustflags_init = _target_flag
+
+    dyn_output_extension = _dyn_output_extension
   }
 }
