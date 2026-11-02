@@ -2,4 +2,5 @@ declare_args() {
   git_bin = "git${host_exe_extension}"
   ninja_bin = "ninja${host_exe_extension}"
   pkg_config_bin = "pkgconf${host_exe_extension}"
+  rustc_bin = "rustc${host_exe_extension}"
 }
