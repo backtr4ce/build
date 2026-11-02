@@ -1,3 +1,18 @@
+
+if (target_os == "") {
+  target_os = host_os
+}
+
+if (target_cpu == "") {
+  target_cpu = host_cpu
+}
+
+is_linux = target_os == "linux"
+is_win = target_os == "win"
+
+is_x86 = target_cpu == "x86"
+is_x64 = target_cpu == "x64"
+
 declare_args() {
   is_debug = true
 
@@ -7,19 +22,6 @@ declare_args() {
     host_exe_extension = ""
   }
 }
-
-if (target_os == "") {
-  target_os = host_os
-}
-
-if (target_cpu == "") {
-  target_cpu = host_cpu
-}
-is_linux = target_os == "linux"
-is_win = target_os == "win"
-
-is_x86 = target_cpu == "x86"
-is_x64 = target_cpu == "x64"
 
 host_toolchain = ""
 
