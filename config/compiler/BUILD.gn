@@ -102,7 +102,7 @@ config("symbol_visibility_hidden") {
   }
 }
 
-config("baseline") {
+config("compiler") {
   if (is_linux) {
     configs = [ "//build/config/gnu:compiler" ]
   } else if (is_win) {
@@ -110,12 +110,9 @@ config("baseline") {
   }
 
   configs += [
-    ":with_warnings",
     ":with_standard",
     ":with_defines",
     ":with_determinism",
-    ":with_exception",
-    ":with_rtti",
   ]
 
   if (is_debug) {
@@ -123,4 +120,13 @@ config("baseline") {
   } else {
     configs += [ ":with_release" ]
   }
+}
+
+config("baseline") {
+  configs = [ 
+    ":compiler",
+    ":with_warnings",
+    ":with_exception",
+    ":with_rtti",
+  ]
 }
