@@ -15,28 +15,33 @@ config("safety_warnings") {
 }
 
 config("with_debug") {
+  configs = [ "//build/config/rust:with_debug" ]
+
   if (is_linux) {
-    configs = [ "//build/config/gnu:with_debug" ]
+    configs += [ "//build/config/gnu:with_debug" ]
   } else if (is_win) {
-    configs = [ "//build/config/win:with_debug" ]
+    configs += [ "//build/config/win:with_debug" ]
   }
 }
 
 config("with_release") {
   defines = [ "NDEBUG" ]
+  configs = [ "//build/config/rust:with_release" ]
 
   if (is_linux) {
-    configs = [ "//build/config/gnu:with_release" ]
+    configs += [ "//build/config/gnu:with_release" ]
   } else if (is_win) {
-    configs = [ "//build/config/win:with_release" ]
+    configs += [ "//build/config/win:with_release" ]
   }
 }
 
 config("with_standard") {
+  configs = [ "//build/config/rust:with_edition" ]
+
   if (is_linux) {
-    configs = [ "//build/config/gnu:with_standard" ]
+    configs += [ "//build/config/gnu:with_standard" ]
   } else if (is_win) {
-    configs = [ "//build/config/win:with_standard" ]
+    configs += [ "//build/config/win:with_standard" ]
   }
 }
 
@@ -46,11 +51,12 @@ config("with_determinism") {
     "__TIME__=\"\"",
     "__TIMESTAMP__=\"\"",
   ]
+  configs = [ "//build/config/rust:with_determinism" ]
 
   if (is_linux) {
-    configs = [ "//build/config/gnu:with_determinism" ]
+    configs += [ "//build/config/gnu:with_determinism" ]
   } else if (is_win) {
-    configs = [ "//build/config/win:with_determinism" ]
+    configs += [ "//build/config/win:with_determinism" ]
   }
 }
 
@@ -63,18 +69,22 @@ config("with_defines") {
 }
 
 config("with_exception") {
+  configs = [ "//build/config/rust:with_unwind" ]
+
   if (is_linux) {
-    configs = [ "//build/config/gnu:with_exception" ]
+    configs += [ "//build/config/gnu:with_exception" ]
   } else if (is_win) {
-    configs = [ "//build/config/win:with_exception" ]
+    configs += [ "//build/config/win:with_exception" ]
   }
 }
 
 config("without_exception") {
+  configs = [ "//build/config/rust:without_unwind" ]
+
   if (is_linux) {
-    configs = [ "//build/config/gnu:without_exception" ]
+    configs += [ "//build/config/gnu:without_exception" ]
   } else if (is_win) {
-    configs = [ "//build/config/win:without_exception" ]
+    configs += [ "//build/config/win:without_exception" ]
   }
 }
 
@@ -103,10 +113,12 @@ config("symbol_visibility_hidden") {
 }
 
 config("compiler") {
+  configs = [ "//build/config/rust:compiler" ]
+
   if (is_linux) {
-    configs = [ "//build/config/gnu:compiler" ]
+    configs += [ "//build/config/gnu:compiler" ]
   } else if (is_win) {
-    configs = [ "//build/config/win:compiler" ]
+    configs += [ "//build/config/win:compiler" ]
   }
 
   configs += [
@@ -123,7 +135,7 @@ config("compiler") {
 }
 
 config("baseline") {
-  configs = [ 
+  configs = [
     ":compiler",
     ":with_warnings",
     ":with_exception",

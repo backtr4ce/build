@@ -1,6 +1,9 @@
 config("compiler") {
   # Disable stack-buffer security checks, matching the Linux policy.
-  cflags = [ "/GS-" ]
+  cflags = [
+    "/GS-",
+    "/clang:-fdiagnostics-color=always",
+  ]
 
   if (is_x86) {
     # Mark assembly objects as SafeSEH-compatible. Only x86 ml.exe accepts this option, not ml64.exe.

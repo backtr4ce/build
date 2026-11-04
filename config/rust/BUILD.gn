@@ -1,0 +1,91 @@
+# Defines a Rust edition configuration.
+#
+# edition: Rust edition year string (for example, "2024").
+template("rust_edition") {
+  assert(defined(invoker.edition), "rust_edition(${target_name}) must specify edition")
+  assert(invoker.edition != "", "rust_edition(${target_name}) edition must not be empty")
+
+  config(target_name) {
+    forward_variables_from(invoker, [ "visibility" ])
+    rustflags = [ "--edition=${invoker.edition}" ]
+  }
+}
+
+rust_edition("edition_2015") {
+  edition = "2015"
+}
+
+rust_edition("edition_2018") {
+  edition = "2018"
+}
+
+rust_edition("edition_2021") {
+  edition = "2021"
+}
+
+rust_edition("edition_2024") {
+  edition = "2024"
+}
+
+config("with_edition") {
+  configs = [ ":edition_2024" ]
+}
+
+config("compiler") {
+  rustflags = [
+    "--color=always",
+    "-Cembed-bitcode=no",
+  ]
+
+  if (is_linux) {
+    rustflags += [ "-Crelocation-model=pic" ]
+  }
+}
+
+config("with_debug") {
+  rustflags = [
+    "-Copt-level=0",
+    "-Cdebuginfo=2",
+    "-Cdebug-assertions=on",
+    "-Coverflow-checks=on",
+  ]
+
+  if (is_win) {
+    # Match the debug DLL C runtime (/MDd) used by //build/config/win:with_debug.
+    rustflags += [
+      "-Clink-arg=/DEFAULTLIB:msvcrtd.lib",
+      "-Clink-arg=/NODEFAULTLIB:msvcrt.lib",
+    ]
+  }
+}
+
+config("with_release") {
+  rustflags = [
+    "-Copt-level=3",
+    "-Cdebuginfo=0",
+    "-Cdebug-assertions=off",
+    "-Coverflow-checks=off",
+  ]
+
+  if (tune_instructions) {
+    rustflags += [ "-Ctarget-cpu=${specific_cpu}" ]
+  }
+}
+
+config("with_determinism") {
+  _abs_root = rebase_path("//", "")
+  _rel_root = rebase_path("//", root_build_dir)
+
+  rustflags = [ "--remap-path-prefix=${_abs_root}=${_rel_root}" ]
+}
+
+config("with_unwind") {
+  rustflags = [
+    "-Cpanic=unwind",
+    "-Cforce-unwind-tables=yes",
+  ]
+}
+
+config("without_unwind") {
+  rustflags = [ "-Cpanic=abort" ]
+}

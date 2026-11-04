@@ -1,12 +1,8 @@
-declare_args() {
-  specific_cpu = "native"
-  tune_instructions = false
-}
-
 config("compiler") {
   asmflags = [ "-fPIC" ]
   cflags = [
     "-fPIC",
+    "-fdiagnostics-color=always",
     "-fno-stack-protector",
     "-pthread",
   ]

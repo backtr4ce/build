@@ -9,6 +9,8 @@ if (target_cpu == "") {
 
 declare_args() {
   is_debug = true
+  specific_cpu = "native"
+  tune_instructions = false
 
   if (host_os == "win") {
     host_exe_extension = ".exe"
@@ -23,47 +25,49 @@ is_win = target_os == "win"
 is_x86 = target_cpu == "x86"
 is_x64 = target_cpu == "x64"
 
-host_toolchain = ""
+host_triple = ""
 
 if (host_os == "linux") {
   if (host_cpu == "x86") {
-    host_toolchain = "//build/toolchain:linux_x86"
+    host_triple = "i686-unknown-linux-gnu"
   } else if (host_cpu == "x64") {
-    host_toolchain = "//build/toolchain:linux_x64"
+    host_triple = "x86_64-unknown-linux-gnu"
   }
 }
 
 if (host_os == "win") {
   if (host_cpu == "x86") {
-    host_toolchain = "//build/toolchain:win_x86"
+    host_triple = "i686-pc-windows-msvc"
   } else if (host_cpu == "x64") {
-    host_toolchain = "//build/toolchain:win_x64"
+    host_triple = "x86_64-pc-windows-msvc"
   }
 }
 
-if (host_toolchain == "") {
-  assert(false, "No host toolchain found for ${host_cpu}-${host_os}")
+if (host_triple == "") {
+  assert(false, "No host triple found for ${host_cpu}-${host_os}")
 }
-_use_toolchain = ""
+
+target_triple = ""
 
 if (is_linux) {
   if (is_x86) {
-    _use_toolchain = "//build/toolchain:linux_x86"
+    target_triple = "i686-unknown-linux-gnu"
   } else if (is_x64) {
-    _use_toolchain = "//build/toolchain:linux_x64"
+    target_triple = "x86_64-unknown-linux-gnu"
   }
 }
 
 if (is_win) {
   if (is_x86) {
-    _use_toolchain = "//build/toolchain:win_x86"
+    target_triple = "i686-pc-windows-msvc"
   } else if (is_x64) {
-    _use_toolchain = "//build/toolchain:win_x64"
+    target_triple = "x86_64-pc-windows-msvc"
   }
 }
 
-if(_use_toolchain == "") {
-  assert(false, "No toolchain found for ${target_cpu}-${target_os}")
+if (target_triple == "") {
+  assert(false, "No target triple found for ${target_cpu}-${target_os}")
 }
 
-set_default_toolchain(_use_toolchain)
+host_toolchain = "//build/toolchain:${host_triple}"
+set_default_toolchain("//build/toolchain:${target_triple}")

@@ -1,3 +1,6 @@
+import("//build/toolchain/binaries.gni")
+import("//build/toolchain/rust.gni")
+
 declare_args() {
   clang_bin = "clang${host_exe_extension}"
   clangxx_bin = "clang++${host_exe_extension}"
@@ -5,10 +8,24 @@ declare_args() {
   llvm_ar_bin = "llvm-ar${host_exe_extension}"
 }
 
+# Defines a GNU-style C, C++ and Rust toolchain.
+#
+# cc: C compiler command.
+# cxx: C++ compiler command.
+# ar: Archiver command.
+# rustc: Rust compiler command.
+# dyn_output_extension: Shared library extension.
+# asmflags_init: (optional) Initial assembler flags. Default: "".
+# cflags_init: (optional) Initial C and C++ flags. Default: "".
+# ldflags_init: (optional) Initial linker flags. Default: "".
+# rustflags_init: (optional) Initial Rust flags. Default: "".
+# rust_sysroot: (optional) Rust sysroot path. Default: compiler's sysroot.
+# toolchain_args: (optional) Build argument overrides for this toolchain.
 template("gnu_toolchain") {
   assert(defined(invoker.cc), "gnu_toolchain() must specify a C compiler")
   assert(defined(invoker.cxx), "gnu_toolchain() must specify a C++ compiler")
   assert(defined(invoker.ar), "gnu_toolchain() must specify an archiver")
+  assert(defined(invoker.rustc), "gnu_toolchain() must specify a Rust compiler")
   assert(defined(invoker.dyn_output_extension), "gnu_toolchain() must specify a dynamic output extension")
 
   _asmflags = "{{asmflags}}"
@@ -26,14 +43,26 @@ template("gnu_toolchain") {
     _ldflags = string_join(" ", [invoker.ldflags_init, _ldflags])
   }
 
+  _rustflags = "{{rustflags}}"
+  if (defined(invoker.rustflags_init)) {
+    _rustflags = string_join(" ", [ invoker.rustflags_init, _rustflags ])
+  }
+
   _cc = invoker.cc
   _cxx = invoker.cxx
   _ar = invoker.ar
+  _rustc = invoker.rustc
 
   _dyn_output_extension = invoker.dyn_output_extension
 
   toolchain(target_name) {
     forward_variables_from(invoker, [ "toolchain_args" ])
+
+    if (defined(invoker.rust_sysroot)) {
+      _rust_sysroot = rebase_path(invoker.rust_sysroot, root_build_dir, "//")
+      _rustflags = "--sysroot=\"${_rust_sysroot}\" ${_rustflags}"
+      rust_sysroot = rebase_path(invoker.rust_sysroot, root_out_dir, "//")
+    }
 
     lib_switch = "-l"
     lib_dir_switch = "-L"
@@ -95,7 +124,7 @@ template("gnu_toolchain") {
       _sofile = "{{output_dir}}/${_soname}"
 
       command = "${_cxx} -shared -Wl,-soname=${_soname} -o {{output}} @${rspfile}"
-      rspfile_content = "${_ldflags} {{inputs}} {{solibs}} {{libs}}"
+      rspfile_content = "${_ldflags} {{inputs}} {{solibs}} {{libs}} {{rlibs}}"
 
       description = "SOLINK {{output}}"
       default_output_extension = _dyn_output_extension
@@ -105,10 +134,106 @@ template("gnu_toolchain") {
 
     tool("link") {
       command = "${_cxx} -o {{output}} @${rspfile}"
-      rspfile_content = "${_ldflags} {{inputs}} {{solibs}} {{libs}}"
+      rspfile_content = "${_ldflags} {{inputs}} {{solibs}} {{libs}} {{rlibs}}"
 
       description = "LINK {{output}}"
       outputs = [ "{{output_dir}}/{{target_output_name}}" ]
+    }
+
+    _rustc_args = [
+      rustc_command_prefix,
+      "--binary ${_rustc}",
+      "--rsp ${rspfile}",
+      "--depfile ${_depfile_name}",
+      rustc_command_suffix,
+    ]
+    _rustc_command = string_join(" ", _rustc_args)
+    _rust_rsp = "${_rustflags} ${rust_rsp_suffix}"
+
+    tool("rust_bin") {
+      command = "${_rustc_command} {{source}}"
+      rspfile_content = "${_rust_rsp} -- ${_ldflags}"
+      depfile = "${_depfile_name}"
+
+      description = "RUST {{output}}"
+      outputs = [ "{{output_dir}}/{{target_output_name}}" ]
+    }
+
+    tool("rust_rlib") {
+      command = "${_rustc_command} {{source}}"
+      rspfile_content = "${_rust_rsp}"
+      depfile = "${_depfile_name}"
+
+      description = "RUST {{output}}"
+
+      default_output_dir = "{{target_out_dir}}"
+      default_output_extension = ".rlib"
+      output_prefix = "lib"
+
+      outputs = [ "{{output_dir}}/{{target_output_name}}{{output_extension}}" ]
+    }
+
+    tool("rust_staticlib") {
+      command = "${_rustc_command} {{source}}"
+      rspfile_content = "${_rust_rsp}"
+      depfile = "${_depfile_name}"
+
+      description = "RUST {{output}}"
+
+      default_output_dir = "{{target_out_dir}}"
+      default_output_extension = ".a"
+      output_prefix = "lib"
+
+      outputs = [ "{{output_dir}}/{{target_output_name}}{{output_extension}}" ]
+    }
+
+    tool("rust_cdylib") {
+      _soname = "{{target_output_name}}{{output_extension}}"
+      _sofile = "{{output_dir}}/{{target_output_name}}{{output_extension}}"
+
+      command = "${_rustc_command} {{source}}"
+      rspfile_content = "${_rust_rsp} -Clink-arg=-Wl,-soname=${_soname} -- ${_ldflags}"
+      depfile = "${_depfile_name}"
+
+      description = "RUST {{output}}"
+      default_output_extension = _dyn_output_extension
+      output_prefix = "lib"
+
+      outputs = [ _sofile ]
+      link_output = _sofile
+      depend_output = _sofile
+      runtime_outputs = [ _sofile ]
+    }
+
+    tool("rust_dylib") {
+      _sofile = "{{output_dir}}/{{target_output_name}}{{output_extension}}"
+
+      command = "${_rustc_command} {{source}}"
+      rspfile_content = "${_rust_rsp} -- ${_ldflags}"
+      depfile = "${_depfile_name}"
+
+      description = "RUST {{output}}"
+      default_output_extension = _dyn_output_extension
+      output_prefix = "lib"
+
+      outputs = [ _sofile ]
+      link_output = _sofile
+      depend_output = _sofile
+      runtime_outputs = [ _sofile ]
+    }
+
+    tool("rust_macro") {
+      command = "${_rustc_command} --extern proc_macro {{source}}"
+      rspfile_content = "${_rust_rsp} -- ${_ldflags}"
+      depfile = "${_depfile_name}"
+
+      description = "RUST {{output}}"
+
+      default_output_dir = "{{target_out_dir}}"
+      default_output_extension = _dyn_output_extension
+      output_prefix = "lib"
+
+      outputs = [ "{{output_dir}}/{{target_output_name}}{{output_extension}}" ]
     }
 
     tool("copy") {
@@ -120,6 +245,13 @@ template("gnu_toolchain") {
   }
 }
 
+# Defines a Clang toolchain for a target triple.
+#
+# target: Compiler target triple.
+# sysroot: (optional) C and C++ sysroot path. Default: compiler's sysroot.
+# rust_sysroot: (optional) Rust sysroot path. Default: compiler's sysroot.
+# dyn_output_extension: (optional) Shared library extension. Default: ".so".
+# toolchain_args: (optional) Build argument overrides for this toolchain.
 template("clang_toolchain") {
   assert(defined(invoker.target), "clang_toolchain() must specify a target")
 
@@ -137,17 +269,20 @@ template("clang_toolchain") {
 
   _cflags = string_join(" ", _init_flags)
   _ldflags = string_join(" ", _init_flags + [ "-fuse-ld=lld" ])
+  _rustflags = "--target=${invoker.target} -Clinker=${clangxx_bin}"
 
   gnu_toolchain(target_name) {
-    forward_variables_from(invoker, [ "toolchain_args" ])
+    forward_variables_from(invoker, [ "toolchain_args", "rust_sysroot" ])
 
     cc = "\"${clang_bin}\""
     cxx = "\"${clangxx_bin}\""
     ar = "\"${llvm_ar_bin}\""
+    rustc = "\"${rustc_bin}\""
 
     asmflags_init = _cflags
     cflags_init = _cflags
     ldflags_init = _ldflags
+    rustflags_init = _rustflags
 
     dyn_output_extension = _dyn_output_extension
   }
