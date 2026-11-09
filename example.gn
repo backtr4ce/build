@@ -1,4 +1,4 @@
-buildconfig = "//build/config/BUILDCONFIG.gn"
+buildconfig = "//build/configs/BUILDCONFIG.gn"
 script_executable = "python3"
 no_stamp_files = true
 ninja_required_version = "1.11.0"

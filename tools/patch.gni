@@ -1,4 +1,4 @@
-import("//build/toolchain/binaries.gni")
+import("//build/toolchains/binaries.gni")
 
 # Applies git patches at configure time; already applied patches are skipped.
 #

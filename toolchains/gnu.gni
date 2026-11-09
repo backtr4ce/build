@@ -1,39 +1,32 @@
-import("//build/toolchain/binaries.gni")
-import("//build/toolchain/rust.gni")
+import("//build/toolchains/binaries.gni")
+import("//build/toolchains/rust.gni")
 
 declare_args() {
-  clang_cl_bin = "clang-cl${host_exe_extension}"
-  rc_bin = "rc${host_exe_extension}"
+  clang_bin = "clang${host_exe_extension}"
+  clangxx_bin = "clang++${host_exe_extension}"
 
-  ml_bin = "ml${host_exe_extension}"
-  ml64_bin = "ml64${host_exe_extension}"
-
-  lib_bin = "lib${host_exe_extension}"
-  link_bin = "link${host_exe_extension}"
+  llvm_ar_bin = "llvm-ar${host_exe_extension}"
 }
 
-# Defines an MSVC-style C, C++ and Rust toolchain.
+# Defines a GNU-style C, C++ and Rust toolchain.
 #
-# ml: Assembler binary.
-# cl: C and C++ compiler binary.
-# ar: Archiver binary.
-# ld: Linker binary.
-# rc: Resource compiler binary.
-# rustc: Rust compiler binary.
+# cc: C compiler command.
+# cxx: C++ compiler command.
+# ar: Archiver command.
+# rustc: Rust compiler command.
+# dyn_output_extension: Shared library extension.
 # asmflags_init: (optional) Initial assembler flags. Default: "".
 # cflags_init: (optional) Initial C and C++ flags. Default: "".
-# arflags_init: (optional) Initial archiver flags. Default: "".
 # ldflags_init: (optional) Initial linker flags. Default: "".
 # rustflags_init: (optional) Initial Rust flags. Default: "".
 # rust_sysroot: (optional) Rust sysroot path. Default: compiler's sysroot.
 # toolchain_args: (optional) Build argument overrides for this toolchain.
-template("cl_toolchain") {
-  assert(defined(invoker.ml), "cl_toolchain() must specify an assembler")
-  assert(defined(invoker.cl), "cl_toolchain() must specify a compiler")
-  assert(defined(invoker.ar), "cl_toolchain() must specify an archiver")
-  assert(defined(invoker.ld), "cl_toolchain() must specify a linker")
-  assert(defined(invoker.rc), "cl_toolchain() must specify a resource compiler")
-  assert(defined(invoker.rustc), "cl_toolchain() must specify a Rust compiler")
+template("gnu_toolchain") {
+  assert(defined(invoker.cc), "gnu_toolchain() must specify a C compiler")
+  assert(defined(invoker.cxx), "gnu_toolchain() must specify a C++ compiler")
+  assert(defined(invoker.ar), "gnu_toolchain() must specify an archiver")
+  assert(defined(invoker.rustc), "gnu_toolchain() must specify a Rust compiler")
+  assert(defined(invoker.dyn_output_extension), "gnu_toolchain() must specify a dynamic output extension")
 
   _asmflags = "{{asmflags}}"
   if (defined(invoker.asmflags_init)) {
@@ -43,11 +36,6 @@ template("cl_toolchain") {
   _cflags = "{{cflags}}"
   if (defined(invoker.cflags_init)) {
     _cflags = string_join(" ", [invoker.cflags_init, _cflags])
-  }
-
-  _arflags = "{{arflags}}"
-  if (defined(invoker.arflags_init)) {
-    _arflags = string_join(" ", [invoker.arflags_init, _arflags])
   }
 
   _ldflags = "{{ldflags}}"
@@ -60,14 +48,12 @@ template("cl_toolchain") {
     _rustflags = string_join(" ", [ invoker.rustflags_init, _rustflags ])
   }
 
-  _ml = invoker.ml
-  _cl = invoker.cl
+  _cc = invoker.cc
+  _cxx = invoker.cxx
   _ar = invoker.ar
-  _ld = invoker.ld
-  _rc = invoker.rc
-  _rustc = "\"${invoker.rustc}\""
+  _rustc = invoker.rustc
 
-  _dyn_output_extension = ".dll"
+  _dyn_output_extension = invoker.dyn_output_extension
 
   toolchain(target_name) {
     forward_variables_from(invoker, [ "toolchain_args" ])
@@ -78,8 +64,8 @@ template("cl_toolchain") {
       rust_sysroot = rebase_path(invoker.rust_sysroot, root_out_dir, "//")
     }
 
-    lib_switch = ""
-    lib_dir_switch = "/LIBPATH:"
+    lib_switch = "-l"
+    lib_dir_switch = "-L"
 
     rspfile = "{{output}}.rsp"
     _depfile_name = "{{output}}.d"
@@ -88,77 +74,70 @@ template("cl_toolchain") {
     _object_directory = "{{target_out_dir}}/{{label_name}}"
 
     tool("asm") {
-      command = "\"${_ml}\" /nologo @${rspfile} /Fo{{output}} /c {{source}}"
+      command = "${_cc} -MMD -MF ${_depfile_name} @${rspfile} -c {{source}} -o {{output}}"
       rspfile_content = "{{defines}} {{include_dirs}} ${_asmflags}"
 
+      depfile = "${_depfile_name}"
+      depsformat = "gcc"
+
       description = "ASM {{output}}"
-      outputs = [ "${_object_directory}/{{source_name_part}}.obj" ]
+      outputs = [ "${_object_directory}/{{source_name_part}}.o" ]
     }
 
     tool("cc") {
-      command = "\"${_cl}\" /nologo /showIncludes @${rspfile} /c {{source}} /Fo{{output}}"
+      command = "${_cc} -MMD -MF ${_depfile_name} @${rspfile} -c {{source}} -o {{output}}"
       rspfile_content = "{{defines}} {{include_dirs}} ${_cflags} {{cflags_c}}"
 
-      depsformat = "msvc"
-      precompiled_header_type = "msvc"
+      depfile = "${_depfile_name}"
+      depsformat = "gcc"
+      precompiled_header_type = "gcc"
 
       description = "CC {{output}}"
-      outputs = [ "${_object_directory}/{{source_name_part}}.obj" ]
+      outputs = [ "${_object_directory}/{{source_name_part}}.o" ]
     }
 
     tool("cxx") {
-      command = "\"${_cl}\" /nologo /showIncludes @${rspfile} /c {{source}} /Fo{{output}}"
+      command = "${_cxx} -MMD -MF ${_depfile_name} @${rspfile} -c {{source}} -o {{output}}"
       rspfile_content = "{{defines}} {{include_dirs}} ${_cflags} {{cflags_cc}}"
 
-      depsformat = "msvc"
-      precompiled_header_type = "msvc"
+      depfile = "${_depfile_name}"
+      depsformat = "gcc"
+      precompiled_header_type = "gcc"
 
       description = "CXX {{output}}"
-      outputs = [ "${_object_directory}/{{source_name_part}}.obj" ]
-    }
-
-    tool("rc") {
-      command = "\"${_rc}\" /nologo @${rspfile} /fo{{output}} {{source}}"
-      rspfile_content = "{{defines}} {{include_dirs}}"
-
-      description = "RC {{output}}"
-      outputs = [ "${_object_directory}/{{source_name_part}}.res" ]
+      outputs = [ "${_object_directory}/{{source_name_part}}.o" ]
     }
 
     tool("alink") {
-      command = "\"${_ar}\" /NOLOGO /OUT:{{output}} @${rspfile}"
-      rspfile_content = "${_arflags} {{inputs}}"
+      command = "rm -f {{output}} && ${_ar} rcs {{output}} @${rspfile}"
+      rspfile_content = "{{arflags}} {{inputs}}"
 
-      description = "LIB {{output}}"
+      description = "AR {{output}}"
 
-      default_output_extension = ".lib"
+      default_output_extension = ".a"
+      output_prefix = "lib"
       outputs = [ "{{output_dir}}/{{target_output_name}}{{output_extension}}" ]
     }
 
     tool("solink") {
-      _dllfile = "{{output_dir}}/{{target_output_name}}{{output_extension}}"
-      _implib = "${_dllfile}.lib"
-      rspfile = "${_dllfile}.rsp"
+      _soname = "{{target_output_name}}{{output_extension}}"
+      _sofile = "{{output_dir}}/${_soname}"
 
-      command = "\"${_ld}\" /NOLOGO /DLL /OUT:\"${_dllfile}\" /IMPLIB:\"${_implib}\" @\"${rspfile}\""
+      command = "${_cxx} -shared -Wl,-soname=${_soname} -o {{output}} @${rspfile}"
       rspfile_content = "${_ldflags} {{inputs}} {{solibs}} {{libs}} {{rlibs}}"
 
-      description = "SOLINK ${_dllfile}"
+      description = "SOLINK {{output}}"
       default_output_extension = _dyn_output_extension
-
-      link_output = _implib
-      depend_output = _implib
-      runtime_outputs = [ _dllfile ]
-      outputs = [ _dllfile, _implib ]
+      output_prefix = "lib"
+      outputs = [ _sofile ]
     }
 
     tool("link") {
-      command = "\"${_ld}\" /NOLOGO /OUT:{{output}} @${rspfile}"
+      command = "${_cxx} -o {{output}} @${rspfile}"
       rspfile_content = "${_ldflags} {{inputs}} {{solibs}} {{libs}} {{rlibs}}"
 
       description = "LINK {{output}}"
-      default_output_extension = ".exe"
-      outputs = [ "{{output_dir}}/{{target_output_name}}{{output_extension}}" ]
+      outputs = [ "{{output_dir}}/{{target_output_name}}" ]
     }
 
     _rustc_args = [
@@ -177,8 +156,7 @@ template("cl_toolchain") {
       depfile = "${_depfile_name}"
 
       description = "RUST {{output}}"
-      default_output_extension = ".exe"
-      outputs = [ "{{output_dir}}/{{target_output_name}}{{output_extension}}" ]
+      outputs = [ "{{output_dir}}/{{target_output_name}}" ]
     }
 
     tool("rust_rlib") {
@@ -203,31 +181,32 @@ template("cl_toolchain") {
       description = "RUST {{output}}"
 
       default_output_dir = "{{target_out_dir}}"
-      default_output_extension = ".lib"
+      default_output_extension = ".a"
+      output_prefix = "lib"
 
       outputs = [ "{{output_dir}}/{{target_output_name}}{{output_extension}}" ]
     }
 
     tool("rust_cdylib") {
-      _dllfile = "{{output_dir}}/{{target_output_name}}{{output_extension}}"
-      _implib = "${_dllfile}.lib"
+      _soname = "{{target_output_name}}{{output_extension}}"
+      _sofile = "{{output_dir}}/{{target_output_name}}{{output_extension}}"
 
       command = "${_rustc_command} {{source}}"
-      rspfile_content = "${_rust_rsp} -- ${_ldflags}"
+      rspfile_content = "${_rust_rsp} -Clink-arg=-Wl,-soname=${_soname} -- ${_ldflags}"
       depfile = "${_depfile_name}"
 
       description = "RUST {{output}}"
       default_output_extension = _dyn_output_extension
+      output_prefix = "lib"
 
-      link_output = _implib
-      depend_output = _dllfile
-      outputs = [ _dllfile, _implib ]
-      runtime_outputs = [ _dllfile ]
+      outputs = [ _sofile ]
+      link_output = _sofile
+      depend_output = _sofile
+      runtime_outputs = [ _sofile ]
     }
 
     tool("rust_dylib") {
-      _dllfile = "{{output_dir}}/{{target_output_name}}{{output_extension}}"
-      _implib = "${_dllfile}.lib"
+      _sofile = "{{output_dir}}/{{target_output_name}}{{output_extension}}"
 
       command = "${_rustc_command} {{source}}"
       rspfile_content = "${_rust_rsp} -- ${_ldflags}"
@@ -235,11 +214,12 @@ template("cl_toolchain") {
 
       description = "RUST {{output}}"
       default_output_extension = _dyn_output_extension
+      output_prefix = "lib"
 
-      link_output = _implib
-      depend_output = _dllfile
-      outputs = [ _dllfile, _implib ]
-      runtime_outputs = [ _dllfile ]
+      outputs = [ _sofile ]
+      link_output = _sofile
+      depend_output = _sofile
+      runtime_outputs = [ _sofile ]
     }
 
     tool("rust_macro") {
@@ -251,6 +231,7 @@ template("cl_toolchain") {
 
       default_output_dir = "{{target_out_dir}}"
       default_output_extension = _dyn_output_extension
+      output_prefix = "lib"
 
       outputs = [ "{{output_dir}}/{{target_output_name}}{{output_extension}}" ]
     }
@@ -264,48 +245,45 @@ template("cl_toolchain") {
   }
 }
 
-# Defines a Clang toolchain using the MSVC toolchain binaries.
+# Defines a Clang toolchain for a target triple.
 #
-# machine: Target machine, "X64" or "X86".
+# target: Compiler target triple.
+# sysroot: (optional) C and C++ sysroot path. Default: compiler's sysroot.
 # rust_sysroot: (optional) Rust sysroot path. Default: compiler's sysroot.
+# dyn_output_extension: (optional) Shared library extension. Default: ".so".
 # toolchain_args: (optional) Build argument overrides for this toolchain.
-template("clang_cl_toolchain") {
-  assert(defined(invoker.machine), "clang_cl_toolchain() must specify a machine")
+template("clang_toolchain") {
+  assert(defined(invoker.target), "clang_toolchain() must specify a target")
 
-  _target = ""
-  _ml = ""
-  _asmflags_init = ""
-
-  if (invoker.machine == "X64") {
-    _target = "x86_64-pc-windows-msvc"
-    _ml = ml64_bin
-  } else if (invoker.machine == "X86") {
-    _target = "i686-pc-windows-msvc"
-    _ml = ml_bin
-    _asmflags_init = "/coff"
-  } else {
-    assert(false, "Unsupported Windows machine: " + invoker.machine)
+  _dyn_output_extension = ".so"
+  if (defined(invoker.dyn_output_extension)) {
+    _dyn_output_extension = invoker.dyn_output_extension
   }
 
-  _cflags = "--target=${_target}"
-  _ldflags = "/MACHINE:${invoker.machine}"
-  _rustflags = "--target=${_target} -Clinker=${link_bin}"
+  _init_flags = [ "--target=${invoker.target}" ]
 
-  cl_toolchain(target_name) {
+  if (defined(invoker.sysroot)) {
+    _sysroot_rebased = rebase_path(invoker.sysroot, root_build_dir, "//")
+    _init_flags += [ "--sysroot=${_sysroot_rebased}" ]
+  }
+
+  _cflags = string_join(" ", _init_flags)
+  _ldflags = string_join(" ", _init_flags + [ "-fuse-ld=lld" ])
+  _rustflags = "--target=${invoker.target} -Clinker=${clangxx_bin}"
+
+  gnu_toolchain(target_name) {
     forward_variables_from(invoker, [ "toolchain_args", "rust_sysroot" ])
 
-    cl = clang_cl_bin
-    rc = rc_bin
-    ml = _ml
+    cc = "\"${clang_bin}\""
+    cxx = "\"${clangxx_bin}\""
+    ar = "\"${llvm_ar_bin}\""
+    rustc = "\"${rustc_bin}\""
 
-    ar = lib_bin
-    ld = link_bin
-    rustc = rustc_bin
-
-    asmflags_init = _asmflags_init
+    asmflags_init = _cflags
     cflags_init = _cflags
-    arflags_init = _ldflags
     ldflags_init = _ldflags
     rustflags_init = _rustflags
+
+    dyn_output_extension = _dyn_output_extension
   }
 }

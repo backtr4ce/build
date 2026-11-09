@@ -1,5 +1,10 @@
 declare_args() {
+  bindgen_bin = "bindgen${host_exe_extension}"
   git_bin = "git${host_exe_extension}"
   ninja_bin = "ninja${host_exe_extension}"
   pkg_config_bin = "pkgconf${host_exe_extension}"
+}
+
+declare_args() {
+  libclang_path = ""
 }

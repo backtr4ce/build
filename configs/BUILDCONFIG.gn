@@ -69,5 +69,5 @@ if (target_triple == "") {
   assert(false, "No target triple found for ${target_cpu}-${target_os}")
 }
 
-host_toolchain = "//build/toolchain:${host_triple}"
-set_default_toolchain("//build/toolchain:${target_triple}")
+host_toolchain = "//build/toolchains:${host_triple}"
+set_default_toolchain("//build/toolchains:${target_triple}")

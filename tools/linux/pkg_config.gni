@@ -1,4 +1,4 @@
-import("//build/toolchain/binaries.gni")
+import("//build/toolchains/binaries.gni")
 
 # Creates a config from pkg-config flags queried at configure time.
 #

@@ -1,0 +1,215 @@
+import("//build/toolchains/binaries.gni")
+
+_rust_edition = "2021"
+
+# Generates Rust bindings and optional C wrappers.
+#
+# header: C header to parse.
+# rust_output: Generated Rust source path.
+# wrapper_output: (optional) Generated C source path. Default: no wrapper.
+# configs: Header configs for parsing.
+# deps: Header and native library dependencies.
+# visibility: Targets allowed to depend on the action.
+# inputs: (optional) Additional inputs. Default: [].
+# bindgen_flags, clang_flags, allowlist_functions, allowlist_types, allowlist_vars, rustified_enums:
+#   Optional generation options inherited from rust_bindgen. Default: [].
+template("_rust_bindgen_generate") {
+  _bindgen_flags = [ "--rust-edition=${_rust_edition}" ]
+  if (defined(invoker.bindgen_flags)) {
+    _bindgen_flags += invoker.bindgen_flags
+  }
+
+  if (filter_include(_bindgen_flags, [ "--formatter", "--formatter=*", "--no-rustfmt-bindings" ]) == []) {
+    _bindgen_flags += [ "--formatter=none" ]
+  }
+
+  if (defined(invoker.allowlist_functions)) {
+    foreach (_pattern, invoker.allowlist_functions) {
+      _bindgen_flags += [ "--allowlist-function=${_pattern}" ]
+    }
+  }
+
+  if (defined(invoker.allowlist_types)) {
+    foreach (_pattern, invoker.allowlist_types) {
+      _bindgen_flags += [ "--allowlist-type=${_pattern}" ]
+    }
+  }
+
+  if (defined(invoker.allowlist_vars)) {
+    foreach (_pattern, invoker.allowlist_vars) {
+      _bindgen_flags += [ "--allowlist-var=${_pattern}" ]
+    }
+  }
+
+  if (defined(invoker.rustified_enums)) {
+    foreach (_pattern, invoker.rustified_enums) {
+      _bindgen_flags += [ "--rustified-enum=${_pattern}" ]
+    }
+  }
+
+  action(target_name) {
+    script = "//build/tools/rust/bindgen.py"
+
+    forward_variables_from(invoker, [ "inputs", "visibility" ])
+
+    if (!defined(inputs)) {
+      inputs = []
+    }
+    inputs += [ invoker.header ]
+
+    _binary = bindgen_bin
+    if (filter_include([ _binary ], [ "//*" ]) != []) {
+      inputs += [ _binary ]
+      _binary = rebase_path(_binary, "")
+    }
+
+    depfile = "${target_out_dir}/${target_name}.d"
+    outputs = [ invoker.rust_output ]
+    if (defined(invoker.wrapper_output)) {
+      outputs += [ invoker.wrapper_output ]
+    }
+
+    if (!defined(configs)) {
+      configs = []
+    }
+    configs += invoker.configs
+
+    deps = invoker.deps
+
+    _args = [
+      "--binary",
+      _binary,
+      "--header",
+      rebase_path(invoker.header, root_build_dir),
+      "--depfile",
+      rebase_path(depfile, root_build_dir),
+      "--output",
+      rebase_path(invoker.rust_output, root_build_dir),
+    ]
+
+    if (libclang_path != "") {
+      _libclang = libclang_path
+      if (filter_include([ _libclang ], [ "//*" ]) != []) {
+        _libclang = rebase_path(_libclang, "")
+      }
+      _args += [ "--libclang-path", _libclang ]
+    }
+
+    if (defined(invoker.wrapper_output)) {
+      _args += [ "--wrap-static-fns", rebase_path(invoker.wrapper_output, root_build_dir) ]
+    }
+
+    _args += [ "--" ] + _bindgen_flags + [
+      "--",
+      "--target=${target_triple}",
+      "-Wno-builtin-macro-redefined",
+      "{{defines}}",
+      "{{include_dirs}}",
+    ]
+    if (defined(invoker.clang_flags)) {
+      _args += invoker.clang_flags
+    }
+    args = _args
+  }
+}
+
+# Builds a Rust 2021 rlib from a C header with bindgen 0.71.1 or newer.
+#
+# header: Header file to parse.
+# allowlist_functions: (optional) Function regexes. Default: [].
+# allowlist_types: (optional) Type regexes. Default: [].
+# allowlist_vars: (optional) Variable and macro regexes. Default: [].
+# rustified_enums: (optional) Regexes for enums to emit as Rust enums. Default: [].
+# bindgen_flags: (optional) Additional bindgen CLI options. Default: [].
+# clang_flags: (optional) Extra libclang arguments after inherited defines and includes. Default: [].
+# wrap_static_fns: (optional) Link a C source set of wrappers for matching static functions. Default: false.
+# configs: (optional) C configs for wrappers. Bindgen uses their defines and include paths. Default: [].
+# deps: (optional) Header and native library dependencies. Default: [].
+# inputs: (optional) Additional inputs for bindgen. Default: [].
+# crate_name: (optional) Name of the generated Rust crate. Default: target name.
+# visibility: (optional) Visibility of the generated Rust library.
+template("rust_bindgen") {
+  assert(defined(invoker.header), "rust_bindgen(${target_name}) must specify header")
+  assert(invoker.header != "", "rust_bindgen(${target_name}) header must not be empty")
+
+  _library = target_name
+  _generator = "${target_name}_generate"
+  _generated_rs = "${target_gen_dir}/${target_name}.rs"
+
+  _wrap_static_fns = defined(invoker.wrap_static_fns) && invoker.wrap_static_fns
+  if (_wrap_static_fns) {
+    _wrappers = "${target_name}_static_fns"
+    _generated_c = "${target_gen_dir}/${target_name}.c"
+  }
+
+  _native_deps = []
+  if (defined(invoker.deps)) {
+    _native_deps = invoker.deps
+  }
+
+  _compiler_config = "//build/configs/compiler:compiler"
+  _configs = [ _compiler_config ]
+  if (defined(invoker.configs)) {
+    _configs += invoker.configs
+  }
+
+  _rust_bindgen_generate(_generator) {
+    forward_variables_from(invoker, [
+      "allowlist_functions",
+      "allowlist_types",
+      "allowlist_vars",
+      "bindgen_flags",
+      "clang_flags",
+      "header",
+      "inputs",
+      "rustified_enums",
+    ])
+
+    rust_output = _generated_rs
+    visibility = [ ":${_library}" ]
+    if (_wrap_static_fns) {
+      wrapper_output = _generated_c
+      visibility += [ ":${_wrappers}" ]
+    }
+
+    configs = _configs
+    deps = _native_deps
+  }
+
+  if (_wrap_static_fns) {
+    source_set(_wrappers) {
+      visibility = [ ":${_library}" ]
+
+      sources = [ _generated_c ]
+      include_dirs = [ root_build_dir ]
+
+      if (!defined(configs)) {
+        configs = []
+      }
+      configs += _configs
+
+      deps = [ ":${_generator}" ] + _native_deps
+    }
+  }
+
+  rust_library(target_name) {
+    forward_variables_from(invoker, [ "crate_name", "visibility" ])
+
+    crate_root = _generated_rs
+    sources = [ crate_root ]
+
+    if (!defined(configs)) {
+      configs = []
+    }
+    configs += [
+      _compiler_config,
+      "//build/configs/rust:edition_${_rust_edition}",
+    ]
+    rustflags = [ "-Anonstandard_style" ]
+
+    deps = [ ":${_generator}" ] + _native_deps
+    if (_wrap_static_fns) {
+      deps += [ ":${_wrappers}" ]
+    }
+  }
+}

@@ -19,11 +19,11 @@ outside `build/`; build configuration here remains editable by consumers.
 
 ## Project Structure
 
-- `config/BUILDCONFIG.gn`: build arguments and default toolchain selection.
-- `config/platforms.gni`: platform identifiers and flags.
-- `config/compiler/BUILD.gn`: compiler configurations and baseline settings.
-- `config/gnu/` and `config/win/`: GNU-style and Windows-specific configurations.
-- `toolchain/`: GNU-style and Windows compiler templates and concrete toolchains.
+- `configs/BUILDCONFIG.gn`: build arguments and default toolchain selection.
+- `configs/platforms.gni`: platform identifiers and flags.
+- `configs/compiler/BUILD.gn`: compiler configurations and baseline settings.
+- `configs/gnu/` and `configs/win/`: GNU-style and Windows-specific configurations.
+- `toolchains/`: GNU-style and Windows compiler templates and concrete toolchains.
 - `tools/`: GN helpers and Python scripts for compilation databases, Linux
   package discovery, patching, file downloads, and archive unpacking.
 
@@ -39,8 +39,8 @@ GN projects. Much of this code originates from Chromium. Prefer upstream source
 to third-party explanations, while preserving this repository's intentional
 customizations and style.
 
-Keep identical settings in `config/compiler/`; put toolchain-specific flags in
-`config/gnu/` or `config/win/`. Shared configs compose platform implementations
+Keep identical settings in `configs/compiler/`; put toolchain-specific flags in
+`configs/gnu/` or `configs/win/`. Shared configs compose platform implementations
 where both exist. A shared config can also include common settings and select
 the one platform implementation it needs. The shared `baseline` selects a
 platform's `compiler` config; do not create platform-specific `baseline`
@@ -97,7 +97,7 @@ Inspect helper arguments with `python3 tools/compile_db.py --help` or
   fields unprefixed. For example, `_object_directory` is a helper; `outputs`
   and `rspfile` control tool behavior.
 - Always use `${var}` interpolation, never `$var`.
-- `config/BUILDCONFIG.gn` and the defined toolchains determine which target
+- `configs/BUILDCONFIG.gn` and the defined toolchains determine which target
   platforms can be selected. GN rejects a build with no default toolchain or
   with a selected toolchain that is not defined, so guards for such impossible
   targets are dead code. Apply platform-independent settings without redundant

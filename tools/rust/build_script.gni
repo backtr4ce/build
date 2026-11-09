@@ -1,4 +1,4 @@
-import("//build/toolchain/rust.gni")
+import("//build/toolchains/rust.gni")
 
 # Executes a compiled Cargo build.rs binary and exposes emitted rustc flags.
 #
