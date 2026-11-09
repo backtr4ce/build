@@ -1,0 +1,49 @@
+[git]
+conventional_commits = true
+filter_unconventional = true
+require_conventional = false
+split_commits = false
+
+filter_commits = true
+protect_breaking_commits = true
+
+commit_parsers = [
+    { message = "^feat(\\(.+\\))?!?:", group = "Features" },
+    { message = "^fix(\\(.+\\))?!?:", group = "Bug Fixes" },
+    { message = "^docs(\\(.+\\))?!?:", group = "Documentation" },
+    { message = "^perf(\\(.+\\))?!?:", group = "Performance" },
+
+    { message = "^refactor(\\(.+\\))?!?:", skip = true },
+    { message = "^style(\\(.+\\))?!?:", skip = true },
+    { message = "^chore(\\(.+\\))?!?:", skip = true },
+    { message = "^build(\\(.+\\))?!?:", skip = true },
+]
+
+tag_pattern = "^v[0-9]+\\.[0-9]+\\.[0-9]+.*$"
+sort_commits = "oldest"
+topo_order = false
+
+[changelog]
+header = """
+= Changelog
+
+"""
+
+body = """
+{% if version %}\
+== {{ version }} ({{ timestamp | date(format="%Y-%m-%d") }})
+{% else %}\
+== Unreleased
+{% endif %}
+
+{% for group, commits in commits | group_by(attribute="group") %}\
+=== {{ group }}
+
+{% for commit in commits %}\
+* {% if commit.scope %}{{ commit.scope }}: {% endif %}{{ commit.message | upper_first }}
+{% endfor %}
+{% endfor %}\
+"""
+
+trim = true
+output = "CHANGELOG.adoc"
