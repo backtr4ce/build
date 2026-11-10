@@ -36,12 +36,10 @@ config("with_release") {
 }
 
 config("with_standard") {
-  configs = [ "//build/configs/rust:with_edition" ]
-
   if (is_linux) {
-    configs += [ "//build/configs/gnu:with_standard" ]
+    configs = [ "//build/configs/gnu:with_standard" ]
   } else if (is_win) {
-    configs += [ "//build/configs/win:with_standard" ]
+    configs = [ "//build/configs/win:with_standard" ]
   }
 }
 

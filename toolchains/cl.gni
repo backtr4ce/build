@@ -188,7 +188,6 @@ template("cl_toolchain") {
 
       description = "RUST {{output}}"
 
-      default_output_dir = "{{target_out_dir}}"
       default_output_extension = ".rlib"
       output_prefix = "lib"
 
@@ -202,7 +201,6 @@ template("cl_toolchain") {
 
       description = "RUST {{output}}"
 
-      default_output_dir = "{{target_out_dir}}"
       default_output_extension = ".lib"
 
       outputs = [ "{{output_dir}}/{{target_output_name}}{{output_extension}}" ]
@@ -249,7 +247,6 @@ template("cl_toolchain") {
 
       description = "RUST {{output}}"
 
-      default_output_dir = "{{target_out_dir}}"
       default_output_extension = _dyn_output_extension
 
       outputs = [ "{{output_dir}}/{{target_output_name}}{{output_extension}}" ]
