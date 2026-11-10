@@ -10,7 +10,6 @@ _rust_edition = "2021"
 # configs: Header configs for parsing.
 # deps: Header and native library dependencies.
 # visibility: Targets allowed to depend on the action.
-# inputs: (optional) Additional inputs. Default: [].
 # bindgen_flags, clang_flags, allowlist_functions, allowlist_types, allowlist_vars, rustified_enums:
 #   Optional generation options inherited from rust_bindgen. Default: [].
 template("_rust_bindgen_generate") {
@@ -50,12 +49,9 @@ template("_rust_bindgen_generate") {
   action(target_name) {
     script = "//build/tools/rust/bindgen.py"
 
-    forward_variables_from(invoker, [ "inputs", "visibility" ])
+    forward_variables_from(invoker, [ "visibility" ])
 
-    if (!defined(inputs)) {
-      inputs = []
-    }
-    inputs += [ invoker.header ]
+    inputs = [ invoker.header ]
 
     _binary = bindgen_bin
     if (filter_include([ _binary ], [ "//*" ]) != []) {
@@ -125,7 +121,6 @@ template("_rust_bindgen_generate") {
 # wrap_static_fns: (optional) Link a C source set of wrappers for matching static functions. Default: false.
 # configs: (optional) C configs for wrappers. Bindgen uses their defines and include paths. Default: [].
 # deps: (optional) Header and native library dependencies. Default: [].
-# inputs: (optional) Additional inputs for bindgen. Default: [].
 # crate_name: (optional) Name of the generated Rust crate. Default: target name.
 # visibility: (optional) Visibility of the generated Rust library.
 template("rust_bindgen") {
@@ -161,7 +156,6 @@ template("rust_bindgen") {
       "bindgen_flags",
       "clang_flags",
       "header",
-      "inputs",
       "rustified_enums",
     ])
 
