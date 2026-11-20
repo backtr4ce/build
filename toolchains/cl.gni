@@ -70,7 +70,7 @@ template("cl_toolchain") {
   _dyn_output_extension = ".dll"
 
   toolchain(target_name) {
-    forward_variables_from(invoker, [ "toolchain_args" ])
+    forward_variables_from(invoker, [ "toolchain_args", "deps" ])
 
     if (defined(invoker.rust_sysroot)) {
       _rust_sysroot = rebase_path(invoker.rust_sysroot, root_build_dir, "//")
@@ -289,7 +289,7 @@ template("clang_cl_toolchain") {
   _rustflags = "--target=${_target} -Clinker=${link_bin}"
 
   cl_toolchain(target_name) {
-    forward_variables_from(invoker, [ "toolchain_args", "rust_sysroot" ])
+    forward_variables_from(invoker, [ "toolchain_args", "rust_sysroot", "deps" ])
 
     cl = clang_cl_bin
     rc = rc_bin

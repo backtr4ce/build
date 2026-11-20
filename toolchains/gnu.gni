@@ -56,7 +56,7 @@ template("gnu_toolchain") {
   _dyn_output_extension = invoker.dyn_output_extension
 
   toolchain(target_name) {
-    forward_variables_from(invoker, [ "toolchain_args" ])
+    forward_variables_from(invoker, [ "toolchain_args", "deps" ])
 
     if (defined(invoker.rust_sysroot)) {
       _rust_sysroot = rebase_path(invoker.rust_sysroot, root_build_dir, "//")
@@ -269,7 +269,7 @@ template("clang_toolchain") {
   _rustflags = "--target=${invoker.target} -Clinker=${clangxx_bin}"
 
   gnu_toolchain(target_name) {
-    forward_variables_from(invoker, [ "toolchain_args", "rust_sysroot" ])
+    forward_variables_from(invoker, [ "toolchain_args", "rust_sysroot", "deps" ])
 
     cc = "\"${clang_bin}\""
     cxx = "\"${clangxx_bin}\""
