@@ -22,11 +22,11 @@ declare_args() {
 # rust_sysroot: (optional) Rust sysroot path. Default: compiler's sysroot.
 # toolchain_args: (optional) Build argument overrides for this toolchain.
 template("gnu_toolchain") {
-  assert(defined(invoker.cc), "gnu_toolchain() must specify a C compiler")
-  assert(defined(invoker.cxx), "gnu_toolchain() must specify a C++ compiler")
-  assert(defined(invoker.ar), "gnu_toolchain() must specify an archiver")
-  assert(defined(invoker.rustc), "gnu_toolchain() must specify a Rust compiler")
-  assert(defined(invoker.dyn_output_extension), "gnu_toolchain() must specify a dynamic output extension")
+  assert(defined(invoker.cc), "gnu_toolchain({target_name}) must specify a C compiler")
+  assert(defined(invoker.cxx), "gnu_toolchain({target_name}) must specify a C++ compiler")
+  assert(defined(invoker.ar), "gnu_toolchain({target_name}) must specify an archiver")
+  assert(defined(invoker.rustc), "gnu_toolchain({target_name}) must specify a Rust compiler")
+  assert(defined(invoker.dyn_output_extension), "gnu_toolchain({target_name}) must specify a dynamic output extension")
 
   _asmflags = "{{asmflags}}"
   if (defined(invoker.asmflags_init)) {
@@ -250,7 +250,7 @@ template("gnu_toolchain") {
 # dyn_output_extension: (optional) Shared library extension. Default: ".so".
 # toolchain_args: (optional) Build argument overrides for this toolchain.
 template("clang_toolchain") {
-  assert(defined(invoker.target), "clang_toolchain() must specify a target")
+  assert(defined(invoker.target), "clang_toolchain({target_name}) must specify a target")
 
   _dyn_output_extension = ".so"
   if (defined(invoker.dyn_output_extension)) {

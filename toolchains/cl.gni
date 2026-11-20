@@ -28,12 +28,12 @@ declare_args() {
 # rust_sysroot: (optional) Rust sysroot path. Default: compiler's sysroot.
 # toolchain_args: (optional) Build argument overrides for this toolchain.
 template("cl_toolchain") {
-  assert(defined(invoker.ml), "cl_toolchain() must specify an assembler")
-  assert(defined(invoker.cl), "cl_toolchain() must specify a compiler")
-  assert(defined(invoker.ar), "cl_toolchain() must specify an archiver")
-  assert(defined(invoker.ld), "cl_toolchain() must specify a linker")
-  assert(defined(invoker.rc), "cl_toolchain() must specify a resource compiler")
-  assert(defined(invoker.rustc), "cl_toolchain() must specify a Rust compiler")
+  assert(defined(invoker.ml), "cl_toolchain({target_name}) must specify an assembler")
+  assert(defined(invoker.cl), "cl_toolchain({target_name}) must specify a compiler")
+  assert(defined(invoker.ar), "cl_toolchain({target_name}) must specify an archiver")
+  assert(defined(invoker.ld), "cl_toolchain({target_name}) must specify a linker")
+  assert(defined(invoker.rc), "cl_toolchain({target_name}) must specify a resource compiler")
+  assert(defined(invoker.rustc), "cl_toolchain({target_name}) must specify a Rust compiler")
 
   _asmflags = "{{asmflags}}"
   if (defined(invoker.asmflags_init)) {
@@ -267,7 +267,7 @@ template("cl_toolchain") {
 # rust_sysroot: (optional) Rust sysroot path. Default: compiler's sysroot.
 # toolchain_args: (optional) Build argument overrides for this toolchain.
 template("clang_cl_toolchain") {
-  assert(defined(invoker.machine), "clang_cl_toolchain() must specify a machine")
+  assert(defined(invoker.machine), "clang_cl_toolchain({target_name}) must specify a machine")
 
   _target = ""
   _ml = ""
