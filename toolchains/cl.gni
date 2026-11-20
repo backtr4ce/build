@@ -253,7 +253,7 @@ template("cl_toolchain") {
     }
 
     tool("copy") {
-      _script = rebase_path("//build/tools/copy_files.py", root_build_dir)
+      _script = rebase_path("//build/bin/copy_files.py", root_build_dir)
       command = "\"${python_path}\" \"${_script}\" --source {{source}} --output {{output}}"
       description = "COPY {{output}}"
       rspfile = ""

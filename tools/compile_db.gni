@@ -26,7 +26,7 @@ template("compile_db") {
 
   action(target_name) {
     forward_variables_from(invoker, [ "visibility" ])
-    script = "//build/tools/compile_db.py"
+    script = "//build/bin/compile_db.py"
 
     outputs = [ _output ]
     args = [

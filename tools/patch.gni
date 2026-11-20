@@ -26,5 +26,5 @@ template("patch") {
         _args += [ "--patch", _patch_file ]
     }
 
-    exec_script("//build/tools/patch.py", _args, "", _patch_files)
+    exec_script("//build/bin/patch.py", _args, "", _patch_files)
 }

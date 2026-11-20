@@ -19,7 +19,7 @@ template("download_file") {
     rebase_path(invoker.output),
   ]
 
-  exec_script("//build/tools/download.py", _args)
+  exec_script("//build/bin/download.py", _args)
 
   group(target_name) {}
 }

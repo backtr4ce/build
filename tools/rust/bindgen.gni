@@ -47,7 +47,7 @@ template("_rust_bindgen_generate") {
   }
 
   action(target_name) {
-    script = "//build/tools/rust/bindgen.py"
+    script = "//build/bin/rust/bindgen.py"
 
     forward_variables_from(invoker, [ "visibility" ])
 
@@ -142,7 +142,7 @@ template("rust_bindgen") {
     _native_deps = invoker.deps
   }
 
-  _compiler_config = "//build/configs/compiler:compiler"
+  _compiler_config = "//build/config/compiler:compiler"
   _configs = [ _compiler_config ]
   if (defined(invoker.configs)) {
     _configs += invoker.configs
@@ -197,7 +197,7 @@ template("rust_bindgen") {
     }
     configs += [
       _compiler_config,
-      "//build/configs/rust:edition_${_rust_edition}",
+      "//build/config/rust:edition_${_rust_edition}",
     ]
     rustflags = [ "-Anonstandard_style" ]
 

@@ -67,7 +67,7 @@ template("rust_build_script") {
 
   action(target_name) {
     forward_variables_from(invoker, [ "inputs", "visibility" ])
-    script = "//build/tools/rust/build_script.py"
+    script = "//build/bin/rust/build_script.py"
 
     deps = [ invoker.build_script ]
     if (defined(invoker.deps)) {

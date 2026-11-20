@@ -21,7 +21,7 @@ template("unpack_archive") {
     _strip_prefix,
   ]
 
-  exec_script("//build/tools/unpack.py", _args)
+  exec_script("//build/bin/unpack.py", _args)
 
   group(target_name) {}
 }

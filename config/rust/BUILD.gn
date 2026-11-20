@@ -51,7 +51,7 @@ config("with_debug") {
   ]
 
   if (is_win) {
-    # Match the debug DLL C runtime (/MDd) used by //build/configs/win:with_debug.
+    # Match the debug DLL C runtime (/MDd) used by //build/config/win:with_debug.
     rustflags += [
       "-Clink-arg=/DEFAULTLIB:msvcrtd.lib",
       "-Clink-arg=/NODEFAULTLIB:msvcrt.lib",

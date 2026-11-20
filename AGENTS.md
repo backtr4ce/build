@@ -19,13 +19,14 @@ outside `build/`; build configuration here remains editable by consumers.
 
 ## Project Structure
 
-- `configs/BUILDCONFIG.gn`: build arguments and default toolchain selection.
-- `configs/platforms.gni`: platform identifiers and flags.
-- `configs/compiler/BUILD.gn`: compiler configurations and baseline settings.
-- `configs/gnu/` and `configs/win/`: GNU-style and Windows-specific configurations.
+- `config/BUILDCONFIG.gn`: build arguments and default toolchain selection.
+- `config/platforms.gni`: platform identifiers and flags.
+- `config/compiler/BUILD.gn`: compiler configurations and baseline settings.
+- `config/gnu/` and `config/win/`: GNU-style and Windows-specific configurations.
 - `toolchains/`: GNU-style and Windows compiler templates and concrete toolchains.
-- `tools/`: GN helpers and Python scripts for compilation databases, Linux
-  package discovery, patching, file downloads, and archive unpacking.
+- `tools/`: GN helpers for compilation databases, Linux package discovery,
+  patching, file downloads, archive unpacking, and Rust integration.
+- `bin/`: Python implementations invoked by GN helpers and toolchains.
 
 ## GN References & Verification
 
@@ -39,8 +40,8 @@ GN projects. Much of this code originates from Chromium. Prefer upstream source
 to third-party explanations, while preserving this repository's intentional
 customizations and style.
 
-Keep identical settings in `configs/compiler/`; put toolchain-specific flags in
-`configs/gnu/` or `configs/win/`. Shared configs compose platform implementations
+Keep identical settings in `config/compiler/`; put toolchain-specific flags in
+`config/gnu/` or `config/win/`. Shared configs compose platform implementations
 where both exist. A shared config can also include common settings and select
 the one platform implementation it needs. The shared `baseline` selects a
 platform's `compiler` config; do not create platform-specific `baseline`
@@ -83,8 +84,8 @@ platforms as applicable. No dedicated test suite or coverage threshold is
 currently configured. Report checks, results, and validation not performed.
 Formatting-only edits must preserve non-whitespace content.
 
-Inspect helper arguments with `python3 tools/compile_db.py --help` or
-`python3 tools/linux/pkg_config.py --help`.
+Inspect helper arguments with `python3 bin/compile_db.py --help` or
+`python3 bin/linux/pkg_config.py --help`.
 
 ## GN Style
 
@@ -97,7 +98,7 @@ Inspect helper arguments with `python3 tools/compile_db.py --help` or
   fields unprefixed. For example, `_object_directory` is a helper; `outputs`
   and `rspfile` control tool behavior.
 - Always use `${var}` interpolation, never `$var`.
-- `configs/BUILDCONFIG.gn` and the defined toolchains determine which target
+- `config/BUILDCONFIG.gn` and the defined toolchains determine which target
   platforms can be selected. GN rejects a build with no default toolchain or
   with a selected toolchain that is not defined, so guards for such impossible
   targets are dead code. Apply platform-independent settings without redundant
@@ -117,7 +118,7 @@ Inspect helper arguments with `python3 tools/compile_db.py --help` or
 
 ## Python Style & Tooling
 
-Follow the helpers in `tools/`:
+Follow the helpers in `bin/`:
 
 - Use four spaces, snake_case names, top-level imports, and small typed functions.
   Prefer modern annotations such as `list[str]` and `collections.abc.Sequence`.
@@ -143,7 +144,7 @@ Follow the helpers in `tools/`:
   Preserve this customization when adapting upstream code.
 
 Check changed Python files with available Pylance diagnostics or Ruff, for
-example `ruff check tools/compile_db.py`. Discover available tooling and follow
+example `ruff check bin/compile_db.py`. Discover available tooling and follow
 consumer configuration; do not assume any contributor's editor or tools.
 
 If unavailable, report that linting was not run and why. Do not automatically

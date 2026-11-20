@@ -2,7 +2,7 @@ declare_args() {
   rustc_bin = "rustc${host_exe_extension}"
 }
 
-rustc_wrapper = rebase_path("//build/tools/rust/rustc_wrapper.py", root_build_dir)
+rustc_wrapper = rebase_path("//build/bin/rust/rustc_wrapper.py", root_build_dir)
 
 rustc_command_prefix = "\"${python_path}\" \"${rustc_wrapper}\""
 rustc_command_suffix = string_join(" ", [

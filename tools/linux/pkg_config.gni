@@ -23,7 +23,7 @@ template("pkg_config") {
     _args += [ "--ignore-libs" ]
   }
 
-  _result = exec_script("//build/tools/linux/pkg_config.py", _args, "json")
+  _result = exec_script("//build/bin/linux/pkg_config.py", _args, "json")
 
   _libs = []
   _lib_dirs = []
