@@ -13,12 +13,12 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 STAMP = ".stamp"
 
 
-def archive_state(archive: Path, strip_components: int) -> str:
+def archive_state(archive: Path, strip_prefix: str) -> str:
     digest = hashlib.sha256()
     with archive.open("rb") as file:
         while chunk := file.read(1024 * 1024):
             digest.update(chunk)
-    return f"{digest.hexdigest()} {strip_components}\n"
+    return f"{digest.hexdigest()} {strip_prefix}\n"
 
 
 def check_member_name(name: str) -> None:
@@ -50,28 +50,23 @@ def extract_zip(archive: Path, destination: Path) -> None:
                 Path(path).chmod(stat.S_IMODE(mode))
 
 
-def strip(source: Path, destination: Path, components: int) -> None:
-    roots = [source]
-    for _ in range(components):
-        roots = [
-            entry
-            for root in roots
-            for entry in root.iterdir()
-            if entry.is_dir() and not entry.is_symlink()
-        ]
+def strip(source: Path, destination: Path, prefix: str) -> None:
+    root = source
+    for component in PurePosixPath(prefix).parts:
+        entries = list(root.iterdir())
+        expected = root / component
+        if len(entries) != 1 or entries[0] != expected:
+            raise ValueError(f"archive contains entries outside strip prefix {prefix!r}")
+        if not expected.is_dir() or expected.is_symlink():
+            raise ValueError(f"archive strip prefix {prefix!r} is not a directory")
+        root = expected
 
     destination.mkdir()
-    for root in roots:
-        for entry in root.iterdir():
-            target = destination / entry.name
-            if target.exists() or target.is_symlink():
-                raise ValueError(
-                    f"stripping {components} components produces duplicate entry {entry.name!r}"
-                )
-            entry.rename(target)
+    for entry in root.iterdir():
+        entry.rename(destination / entry.name)
 
 
-def unpack(archive: Path, output_dir: Path, strip_components: int, state: str) -> None:
+def unpack(archive: Path, output_dir: Path, strip_prefix: str, state: str) -> None:
     if zipfile.is_zipfile(archive):
         extract = extract_zip
     elif tarfile.is_tarfile(archive):
@@ -90,11 +85,9 @@ def unpack(archive: Path, output_dir: Path, strip_components: int, state: str) -
         extract(archive, extracted)
 
         result = staging / "result"
-        strip(extracted, result, strip_components)
+        strip(extracted, result, strip_prefix)
         if not any(result.iterdir()):
-            raise ValueError(
-                f"{archive} has no entries after stripping {strip_components} components"
-            )
+            raise ValueError(f"{archive} has no entries after stripping prefix {strip_prefix!r}")
 
         stamp = result / STAMP
         if stamp.exists() or stamp.is_symlink():
@@ -116,19 +109,27 @@ def unpack(archive: Path, output_dir: Path, strip_components: int, state: str) -
             shutil.rmtree(staging, ignore_errors=True)
 
 
-def main(archive: Path, output_dir: Path, strip_components: int) -> int:
+def main(archive: Path, output_dir: Path, strip_prefix: str) -> int:
     try:
-        if strip_components < 0:
-            raise ValueError(
-                f"strip components must not be negative: {strip_components}"
-            )
+        prefix = PurePosixPath(strip_prefix)
+        windows_prefix = PureWindowsPath(strip_prefix)
+        if (
+            strip_prefix == "."
+            or "\\" in strip_prefix
+            or prefix.is_absolute()
+            or windows_prefix.drive
+            or windows_prefix.root
+            or ".." in prefix.parts
+            or strip_prefix not in ("", prefix.as_posix())
+        ):
+            raise ValueError(f"strip prefix must be a normalized relative path: {strip_prefix!r}")
 
         if output_dir.is_symlink() or (output_dir.exists() and not output_dir.is_dir()):
             raise ValueError(
                 f"output directory {output_dir} exists and is not a directory"
             )
 
-        state = archive_state(archive, strip_components)
+        state = archive_state(archive, strip_prefix)
         if output_dir.is_dir():
             stamp = output_dir / STAMP
             if stamp.is_file():
@@ -136,7 +137,7 @@ def main(archive: Path, output_dir: Path, strip_components: int) -> int:
                     if file.read() == state:
                         return 0
 
-        unpack(archive, output_dir, strip_components, state)
+        unpack(archive, output_dir, strip_prefix, state)
     except (OSError, ValueError, tarfile.TarError, zipfile.BadZipFile) as error:
         print(f"unpack: {error}", file=sys.stderr)
         return 1
@@ -148,7 +149,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--archive", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
-    parser.add_argument("--strip-components", type=int, default=0)
+    parser.add_argument("--strip-prefix", default="")
     options = parser.parse_args()
 
-    sys.exit(main(options.archive, options.output_dir, options.strip_components))
+    sys.exit(main(options.archive, options.output_dir, options.strip_prefix))

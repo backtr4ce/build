@@ -26,7 +26,7 @@ template("download_file") {
 #
 # url, sha256: See download_file.
 # archive: Destination file for the download.
-# output_dir, strip_components: See unpack_archive.
+# output_dir, strip_prefix: See unpack_archive.
 template("download_archive") {
   assert(defined(invoker.archive), "download_archive(${target_name}) must specify archive")
 
@@ -36,6 +36,6 @@ template("download_archive") {
   }
 
   unpack_archive("${target_name}_unpack") {
-    forward_variables_from(invoker, [ "archive", "output_dir", "strip_components" ])
+    forward_variables_from(invoker, [ "archive", "output_dir", "strip_prefix" ])
   }
 }

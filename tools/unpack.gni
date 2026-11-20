@@ -2,24 +2,23 @@
 #
 # archive: Archive file to unpack.
 # output_dir: Destination directory.
-# strip_components: (optional) Leading path components to drop. Default 0.
+# strip_prefix: (optional) Required leading directory path to drop. Default: "".
 template("unpack_archive") {
   assert(defined(invoker.archive), "unpack_archive(${target_name}) must specify archive")
   assert(defined(invoker.output_dir), "unpack_archive(${target_name}) must specify output_dir")
 
-  _strip_components = 0
-  if (defined(invoker.strip_components)) {
-    _strip_components = invoker.strip_components
+  _strip_prefix = ""
+  if (defined(invoker.strip_prefix)) {
+    _strip_prefix = invoker.strip_prefix
   }
-  assert(_strip_components >= 0, "unpack_archive(${target_name}) strip_components must not be negative")
 
   _args = [
     "--archive",
     rebase_path(invoker.archive),
     "--output-dir",
     rebase_path(invoker.output_dir),
-    "--strip-components",
-    "${_strip_components}",
+    "--strip-prefix",
+    _strip_prefix,
   ]
 
   exec_script("//build/tools/unpack.py", _args)
