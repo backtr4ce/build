@@ -22,4 +22,6 @@ template("unpack_archive") {
   ]
 
   exec_script("//build/tools/unpack.py", _args)
+
+  group(target_name) {}
 }

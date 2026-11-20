@@ -20,6 +20,8 @@ template("download_file") {
   ]
 
   exec_script("//build/tools/download.py", _args)
+
+  group(target_name) {}
 }
 
 # Downloads an archive with download_file, then unpacks it with unpack_archive.
@@ -35,7 +37,7 @@ template("download_archive") {
     output = invoker.archive
   }
 
-  unpack_archive("${target_name}_unpack") {
+  unpack_archive(target_name) {
     forward_variables_from(invoker, [ "archive", "output_dir", "strip_prefix" ])
   }
 }
