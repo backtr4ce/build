@@ -602,6 +602,17 @@ def select_dependencies(
     return selected
 
 
+LOCK_PACKAGES: Literal["packages"] = "packages"
+LOCK_VARIABLES: Literal["variables"] = "variables"
+RECORD_SHA256: Literal["sha256"] = "sha256"
+RECORD_TYPE: Literal["type"] = "type"
+RECORD_STRIP_PREFIX: Literal["strip_prefix"] = "strip_prefix"
+RECORD_PENDING: Literal["pending"] = "pending"
+LOCK_FIELDS = frozenset((LOCK_PACKAGES, LOCK_VARIABLES))
+RECORD_STRING_FIELDS = (RECORD_SHA256, RECORD_TYPE, RECORD_STRIP_PREFIX)
+RECORD_FIELDS = frozenset((*RECORD_STRING_FIELDS, RECORD_PENDING))
+
+
 class InstallRecord(TypedDict):
     sha256: str
     type: str
@@ -609,46 +620,38 @@ class InstallRecord(TypedDict):
     pending: bool
 
 
+class InstallationState(TypedDict):
+    packages: dict[str, InstallRecord]
+    variables: dict[str, str]
+
+
 class InvalidInstallationStateError(ValueError):
     pass
 
 
-def read_installations(lock: BinaryIO, lock_path: Path) -> dict[str, InstallRecord]:
+def read_installations(lock: BinaryIO, lock_path: Path) -> InstallationState:
     recovery = lock_path.with_name(lock_path.name + STATE_RECOVERY_SUFFIX)
     lock.seek(0)
     contents = recovery.read_bytes() if recovery.exists() else lock.read()
-    migrated = False
-    try:
-        installed = json.loads(contents) if contents else {}
-    except json.JSONDecodeError:
-        if recovery.exists():
-            raise
-
-        installed = {}
-        lines = contents.splitlines(keepends=True)
-        for index, line in enumerate(lines):
-            try:
-                installed = json.loads(line)
-            except json.JSONDecodeError:
-                if index != len(lines) - 1 or line.endswith(b"\n"):
-                    raise
-
-        migrated = True
-
-    if isinstance(installed, list) and all(isinstance(path, str) for path in installed):
-        installed = {}
-        migrated = True
-
-    if not isinstance(installed, dict):
+    state = json.loads(contents) if contents else {LOCK_PACKAGES: {}, LOCK_VARIABLES: {}}
+    if not isinstance(state, dict) or set(state) != LOCK_FIELDS:
         raise InvalidInstallationStateError("Invalid installation state in lock file")
+
+    installed = state[LOCK_PACKAGES]
+    settings = state[LOCK_VARIABLES]
+    if not isinstance(installed, dict) or not isinstance(settings, dict) or not all(
+        isinstance(name, str) and valid_setting_name(name) and name not in HOST_SETTINGS
+        and isinstance(value, str) for name, value in settings.items()
+    ):
+        raise InvalidInstallationStateError("Invalid packages or variables in lock file")
 
     for path, record in installed.items():
         if (
             not isinstance(path, str)
             or not isinstance(record, dict)
-            or set(record) != {"sha256", "type", "strip_prefix", "pending"}
-            or not all(isinstance(record[field], str) for field in ("sha256", "type", "strip_prefix"))
-            or not isinstance(record["pending"], bool)
+            or set(record) != RECORD_FIELDS
+            or not all(isinstance(record[field], str) for field in RECORD_STRING_FIELDS)
+            or not isinstance(record[RECORD_PENDING], bool)
         ):
             raise InvalidInstallationStateError("Invalid installation state in lock file")
 
@@ -657,10 +660,8 @@ def read_installations(lock: BinaryIO, lock_path: Path) -> dict[str, InstallReco
         recovery.unlink()
 
     records = cast(dict[str, InstallRecord], installed)
-    if migrated:
-        write_installations(lock, lock_path, records)
-
-    return records
+    state: InstallationState = {LOCK_PACKAGES: records, LOCK_VARIABLES: settings}
+    return state
 
 
 def replace_installation_state(lock: BinaryIO, contents: bytes) -> None:
@@ -671,8 +672,8 @@ def replace_installation_state(lock: BinaryIO, contents: bytes) -> None:
     os.fsync(lock.fileno())
 
 
-def write_installations(lock: BinaryIO, lock_path: Path, records: dict[str, InstallRecord]) -> None:
-    contents = (json.dumps(records, sort_keys=True, indent=2) + "\n").encode("utf-8")
+def write_installations(lock: BinaryIO, lock_path: Path, state: InstallationState) -> None:
+    contents = (json.dumps(state, sort_keys=True, indent=2) + "\n").encode("utf-8")
     recovery = lock_path.with_name(lock_path.name + STATE_RECOVERY_SUFFIX)
 
     with NamedTemporaryFile(dir=lock_path.parent, delete=False) as handle:
@@ -698,17 +699,18 @@ def install_dependency(
     project: Path,
     lock_path: Path,
     lock: BinaryIO,
-    records: dict[str, InstallRecord],
+    state: InstallationState,
     temp_dir: Path | None,
 ) -> None:
+    records = state[LOCK_PACKAGES]
     destination = dependency.resolve_destination(project, lock_path)
     key = str(destination)
     remote = dependency.remote
     identity: InstallRecord = {
-        "sha256": remote.sha256,
-        "type": remote.type.value,
-        "strip_prefix": remote.strip_prefix.as_posix() if remote.strip_prefix else "",
-        "pending": False,
+        RECORD_SHA256: remote.sha256,
+        RECORD_TYPE: remote.type.value,
+        RECORD_STRIP_PREFIX: remote.strip_prefix.as_posix() if remote.strip_prefix else "",
+        RECORD_PENDING: False,
     }
     previous = records.get(key)
     backup = destination.with_name(destination.name + BACKUP_SUFFIX)
@@ -717,7 +719,7 @@ def install_dependency(
         if previous is None or backup.is_symlink():
             raise FileExistsError(f"Unrecognized installation backup: {backup}")
 
-        if previous["pending"]:
+        if previous[RECORD_PENDING]:
             if destination.is_dir():
                 rmtree(destination)
             elif destination.exists():
@@ -739,8 +741,8 @@ def install_dependency(
         staged = Path(temporary) / "package"
         remote.download(staged, temp_dir)
 
-        records[key] = {**identity, "pending": True}
-        write_installations(lock, lock_path, records)
+        records[key] = {**identity, RECORD_PENDING: True}
+        write_installations(lock, lock_path, state)
 
         moved = False
         try:
@@ -750,7 +752,7 @@ def install_dependency(
 
             staged.replace(destination)
         except BaseException:
-            records[key] = {**identity, "pending": True}
+            records[key] = {**identity, RECORD_PENDING: True}
             if moved:
                 if destination.is_dir():
                     rmtree(destination)
@@ -761,7 +763,7 @@ def install_dependency(
             raise
 
         records[key] = identity
-        write_installations(lock, lock_path, records)
+        write_installations(lock, lock_path, state)
 
         if moved:
             if backup.is_dir():
@@ -785,7 +787,7 @@ def main() -> None:
         action="append",
         default=[],
         metavar="NAME=VALUE",
-        help="Set a target or custom variable (repeatable)",
+        help="Set a target or custom variable (repeatable; saved in the lock file until overridden)",
     )
     args = parser.parse_args()
 
@@ -806,8 +808,6 @@ def main() -> None:
         if not isinstance(entries, list):
             raise TypeError("Manifest packages must be an array")
 
-        values = variables(args.set, cast(dict[str, object], defaults))
-
         # Keep the lock file so concurrent runs of this manifest lock the same file.
         lock_path = manifest.with_name(manifest.name + LOCK_SUFFIX).resolve()
         with os.fdopen(os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o666), "r+b") as lock:
@@ -817,7 +817,17 @@ def main() -> None:
             else:
                 flock(lock, LOCK_EX)
 
-            records = read_installations(lock, lock_path)
+            state = read_installations(lock, lock_path)
+            settings = dict(state[LOCK_VARIABLES])
+            # Validate CLI syntax before merging it with saved assignments.
+            variables(args.set, cast(dict[str, object], defaults))
+            for setting in args.set:
+                name, _, raw = setting.partition("=")
+                settings[name] = raw
+            values = variables(
+                [f"{name}={raw}" for name, raw in settings.items()],
+                cast(dict[str, object], defaults),
+            )
 
             selected = select_dependencies(
                 cast(list[DependencyEntry], entries),
@@ -826,8 +836,11 @@ def main() -> None:
                 lock_path,
             )
 
+            state[LOCK_VARIABLES] = settings
+            write_installations(lock, lock_path, state)
+
             for dependency in selected:
-                install_dependency(dependency, project, lock_path, lock, records, args.temp_dir)
+                install_dependency(dependency, project, lock_path, lock, state, args.temp_dir)
 
     except (
         OSError,
