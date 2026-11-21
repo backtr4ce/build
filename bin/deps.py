@@ -551,8 +551,6 @@ def select_dependencies(
     project: Path,
     values: Mapping[str, SettingValue],
     lock_path: Path,
-    *,
-    interpolate: bool = False,
 ) -> list[Dependency]:
     selected: list[Dependency] = []
     destinations: dict[Path, int] = {}
@@ -561,8 +559,7 @@ def select_dependencies(
         condition = entry.get("condition")
         matches = condition is None or enabled(condition, values)
 
-        if interpolate:
-            entry = expand_package(entry, values)
+        entry = expand_package(entry, values)
 
         if not matches:
             continue
@@ -605,20 +602,18 @@ def main() -> None:
         project = Path.cwd().resolve()
         manifest = args.manifest.resolve()
         document: object = json.loads(manifest.read_text(encoding="utf-8"))
-        defaults: object = {}
-        entries: object = document
 
-        if isinstance(document, dict):
-            manifest_fields = cast(dict[str, object], document)
-            entries = manifest_fields.get("packages")
-            defaults = manifest_fields.get("vars", {})
+        if not isinstance(document, dict):
+            raise TypeError("Manifest must be an object with a packages array")
+
+        manifest_fields = cast(dict[str, object], document)
+        entries = manifest_fields.get("packages")
+        defaults = manifest_fields.get("vars", {})
 
         if not isinstance(defaults, dict):
             raise TypeError("Manifest vars must be an object")
         if not isinstance(entries, list):
-            raise TypeError(
-                "Manifest must be an array or an object with a packages array"
-            )
+            raise TypeError("Manifest packages must be an array")
 
         values = variables(args.set, cast(dict[str, object], defaults))
 
@@ -636,7 +631,6 @@ def main() -> None:
                 project,
                 values,
                 lock_path,
-                interpolate=isinstance(document, dict),
             )
 
             for dependency in selected:
