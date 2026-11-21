@@ -29,6 +29,7 @@ from string import Formatter
 from tarfile import TarError, TarFile, TarInfo, data_filter
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from typing import Literal, NotRequired, Self, TypedDict, cast
+from urllib.parse import unquote, urlsplit
 from urllib.request import urlopen
 from zipfile import BadZipFile, ZipFile
 
@@ -70,6 +71,18 @@ class Type(Enum):
     TARZST = ".tar.zst"
     TZST = ".tzst"
     ZIP = ".zip"
+
+    @classmethod
+    def from_location(cls, location: str, override: str | None = None) -> Self:
+        if override is not None:
+            return cls(override)
+
+        path = unquote(urlsplit(location).path).lower()
+        for archive_type in sorted(cls, key=lambda item: len(item.value), reverse=True):
+            if archive_type is not cls.FILE and path.endswith(archive_type.value):
+                return archive_type
+
+        return cls.FILE
 
     def unarchive(self, source: Path, destination: Path) -> None:
         if self is Type.ZIP:
@@ -169,17 +182,23 @@ class Remote:
     strip_prefix: Path | None = None
 
     @classmethod
-    def from_dict(cls, data: RemoteEntry) -> Self:
-        location = data["location"]
-        digest = data["sha256"].lower()
+    def from_dict(
+        cls, data: RemoteEntry, values: Mapping[str, SettingValue] | None = None
+    ) -> Self:
+        location = expand_string(data["location"], values)
+        digest = expand_string(data["sha256"], values).lower()
 
         if len(digest) != SHA256_HEX_LENGTH or any(
             char not in SHA256_HEX_DIGITS for char in digest
         ):
             raise ValueError(f"Invalid SHA-256 digest: {digest}")
 
-        remote_type = Type(data.get("type", Type.FILE.value))
-        prefix = data.get("strip_prefix", "")
+        override = data.get("type")
+        if override is not None:
+            override = expand_string(override, values)
+
+        remote_type = Type.from_location(location, override)
+        prefix = expand_string(data.get("strip_prefix", ""), values)
         prefix_path = Path(prefix)
 
         if (
@@ -249,10 +268,12 @@ class Dependency:
     condition: str | None = None
 
     @classmethod
-    def from_dict(cls, data: DependencyEntry) -> Self:
+    def from_dict(
+        cls, data: DependencyEntry, values: Mapping[str, SettingValue] | None = None
+    ) -> Self:
         return cls(
-            destination=Path(data["destination"]),
-            remote=Remote.from_dict(data["remote"]),
+            destination=Path(expand_string(data["destination"], values)),
+            remote=Remote.from_dict(data["remote"], values),
             condition=data.get("condition"),
         )
 
@@ -509,41 +530,28 @@ def publish(source: Path, destination: Path, archive: bool) -> None:
             sibling.unlink(missing_ok=True)
 
 
-def expand_package(
-    entry: DependencyEntry, values: Mapping[str, SettingValue]
-) -> DependencyEntry:
+def expand_string(source: str, values: Mapping[str, SettingValue] | None) -> str:
+    if values is None:
+        return source
+
     formatter = Formatter()
+    parts: list[str] = []
 
-    def expand(source: str) -> str:
-        parts: list[str] = []
+    for literal, name, format_spec, conversion in formatter.parse(source):
+        parts.append(literal)
 
-        for literal, name, format_spec, conversion in formatter.parse(source):
-            parts.append(literal)
+        if name is None:
+            continue
 
-            if name is None:
-                continue
+        if not valid_setting_name(name) or format_spec or conversion:
+            raise ValueError(f"Expected a variable name in placeholder {{{name}}}")
 
-            if not valid_setting_name(name) or format_spec or conversion:
-                raise ValueError(f"Expected a variable name in placeholder {{{name}}}")
+        if name not in values:
+            raise ValueError(f"Undefined variable {name!r} in package placeholder")
 
-            if name not in values:
-                raise ValueError(f"Undefined variable {name!r} in package placeholder")
+        parts.append(str(values[name]))
 
-            parts.append(str(values[name]))
-
-        return "".join(parts)
-
-    remote = entry["remote"]
-    return {
-        "destination": expand(entry["destination"]),
-        "condition": entry.get("condition"),
-        "remote": {
-            "location": expand(remote["location"]),
-            "sha256": expand(remote["sha256"]),
-            "type": expand(remote.get("type", Type.FILE.value)),
-            "strip_prefix": expand(remote.get("strip_prefix", "")),
-        },
-    }
+    return "".join(parts)
 
 
 def select_dependencies(
@@ -558,13 +566,11 @@ def select_dependencies(
     for index, entry in enumerate(entries, start=1):
         condition = entry.get("condition")
         matches = condition is None or enabled(condition, values)
-
-        entry = expand_package(entry, values)
+        dependency = Dependency.from_dict(entry, values)
 
         if not matches:
             continue
 
-        dependency = Dependency.from_dict(entry)
         destination = dependency.resolve_destination(project, lock_path)
         previous_index = destinations.get(destination)
 
