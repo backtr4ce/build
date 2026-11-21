@@ -28,7 +28,7 @@ from stat import S_ISLNK, S_IXGRP, S_IXOTH, S_IXUSR
 from string import Formatter
 from tarfile import TarError, TarFile, TarInfo, data_filter
 from tempfile import NamedTemporaryFile, TemporaryDirectory
-from typing import Literal, NotRequired, Self, TypedDict, cast
+from typing import BinaryIO, Literal, NotRequired, Self, TypedDict, cast
 from urllib.parse import unquote, urlsplit
 from urllib.request import urlopen
 from zipfile import BadZipFile, ZipFile
@@ -54,6 +54,8 @@ ZIP_UNIX_MODE_SHIFT = 16
 UNIX_EXECUTE_BITS = S_IXUSR | S_IXGRP | S_IXOTH
 
 LOCK_SUFFIX = ".lock"
+BACKUP_SUFFIX = ".old"
+STATE_RECOVERY_SUFFIX = ".tmp"
 LOCK_OFFSET = 0
 LOCK_BYTES = 1
 
@@ -244,8 +246,10 @@ class Remote:
 
             if actual != self.sha256:
                 raise ValueError(
-                    f"SHA-256 mismatch for {self.location}: "
-                    f"expected {self.sha256}, got {actual}"
+                    f"SHA-256 mismatch:\n"
+                    f"  URL:      {self.location}\n"
+                    f"  Expected: {self.sha256}\n"
+                    f"  Actual:   {actual}"
                 )
 
             if self.type is not Type.FILE:
@@ -513,12 +517,10 @@ def publish(source: Path, destination: Path, archive: bool) -> None:
             raise
 
     if archive:
-        destination.mkdir()
-        try:
-            copytree(source, destination, symlinks=True, dirs_exist_ok=True)
-        except BaseException:
-            rmtree(destination)
-            raise
+        with TemporaryDirectory(prefix=TEMP_DIRECTORY_PREFIX, dir=destination.parent) as temporary:
+            sibling = Path(temporary) / "archive"
+            copytree(source, sibling, symlinks=True)
+            sibling.replace(destination)
     else:
         # Atomic replacement requires the final copy to be on the destination volume.
         with NamedTemporaryFile(dir=destination.parent, delete=False) as handle:
@@ -572,6 +574,19 @@ def select_dependencies(
             continue
 
         destination = dependency.resolve_destination(project, lock_path)
+        backup = destination.with_name(destination.name + BACKUP_SUFFIX)
+        for previous in destinations:
+            previous_backup = previous.with_name(previous.name + BACKUP_SUFFIX)
+            if (
+                destination.is_relative_to(previous)
+                or previous.is_relative_to(destination)
+                or destination.is_relative_to(previous_backup)
+                or previous_backup.is_relative_to(destination)
+                or previous.is_relative_to(backup)
+                or backup.is_relative_to(previous)
+            ) and destination != previous:
+                raise ValueError(f"Overlapping installation destinations: {previous} and {destination}")
+
         previous_index = destinations.get(destination)
 
         if previous_index is not None:
@@ -585,6 +600,176 @@ def select_dependencies(
         selected.append(dependency)
 
     return selected
+
+
+class InstallRecord(TypedDict):
+    sha256: str
+    type: str
+    strip_prefix: str
+    pending: bool
+
+
+class InvalidInstallationStateError(ValueError):
+    pass
+
+
+def read_installations(lock: BinaryIO, lock_path: Path) -> dict[str, InstallRecord]:
+    recovery = lock_path.with_name(lock_path.name + STATE_RECOVERY_SUFFIX)
+    lock.seek(0)
+    contents = recovery.read_bytes() if recovery.exists() else lock.read()
+    migrated = False
+    try:
+        installed = json.loads(contents) if contents else {}
+    except json.JSONDecodeError:
+        if recovery.exists():
+            raise
+
+        installed = {}
+        lines = contents.splitlines(keepends=True)
+        for index, line in enumerate(lines):
+            try:
+                installed = json.loads(line)
+            except json.JSONDecodeError:
+                if index != len(lines) - 1 or line.endswith(b"\n"):
+                    raise
+
+        migrated = True
+
+    if isinstance(installed, list) and all(isinstance(path, str) for path in installed):
+        installed = {}
+        migrated = True
+
+    if not isinstance(installed, dict):
+        raise InvalidInstallationStateError("Invalid installation state in lock file")
+
+    for path, record in installed.items():
+        if (
+            not isinstance(path, str)
+            or not isinstance(record, dict)
+            or set(record) != {"sha256", "type", "strip_prefix", "pending"}
+            or not all(isinstance(record[field], str) for field in ("sha256", "type", "strip_prefix"))
+            or not isinstance(record["pending"], bool)
+        ):
+            raise InvalidInstallationStateError("Invalid installation state in lock file")
+
+    if recovery.exists():
+        replace_installation_state(lock, contents)
+        recovery.unlink()
+
+    records = cast(dict[str, InstallRecord], installed)
+    if migrated:
+        write_installations(lock, lock_path, records)
+
+    return records
+
+
+def replace_installation_state(lock: BinaryIO, contents: bytes) -> None:
+    lock.seek(0)
+    lock.write(contents)
+    lock.truncate()
+    lock.flush()
+    os.fsync(lock.fileno())
+
+
+def write_installations(lock: BinaryIO, lock_path: Path, records: dict[str, InstallRecord]) -> None:
+    contents = (json.dumps(records, sort_keys=True, indent=2) + "\n").encode("utf-8")
+    recovery = lock_path.with_name(lock_path.name + STATE_RECOVERY_SUFFIX)
+
+    with NamedTemporaryFile(dir=lock_path.parent, delete=False) as handle:
+        temporary = Path(handle.name)
+        try:
+            handle.write(contents)
+            handle.flush()
+            os.fsync(handle.fileno())
+        except BaseException:
+            temporary.unlink(missing_ok=True)
+            raise
+
+    try:
+        temporary.replace(recovery)
+        replace_installation_state(lock, contents)
+        recovery.unlink()
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def install_dependency(
+    dependency: Dependency,
+    project: Path,
+    lock_path: Path,
+    lock: BinaryIO,
+    records: dict[str, InstallRecord],
+    temp_dir: Path | None,
+) -> None:
+    destination = dependency.resolve_destination(project, lock_path)
+    key = str(destination)
+    remote = dependency.remote
+    identity: InstallRecord = {
+        "sha256": remote.sha256,
+        "type": remote.type.value,
+        "strip_prefix": remote.strip_prefix.as_posix() if remote.strip_prefix else "",
+        "pending": False,
+    }
+    previous = records.get(key)
+    backup = destination.with_name(destination.name + BACKUP_SUFFIX)
+
+    if backup.exists() or backup.is_symlink():
+        if previous is None or backup.is_symlink():
+            raise FileExistsError(f"Unrecognized installation backup: {backup}")
+
+        if previous["pending"]:
+            if destination.is_dir():
+                rmtree(destination)
+            elif destination.exists():
+                destination.unlink()
+
+            backup.replace(destination)
+        elif backup.is_dir():
+            rmtree(backup)
+        else:
+            backup.unlink()
+
+    exists = destination.is_dir() if remote.type is not Type.FILE else destination.is_file()
+    if exists and previous == identity:
+        print(f"Already installed {destination}", flush=True)
+        return
+
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(prefix=TEMP_DIRECTORY_PREFIX, dir=destination.parent) as temporary:
+        staged = Path(temporary) / "package"
+        remote.download(staged, temp_dir)
+
+        records[key] = {**identity, "pending": True}
+        write_installations(lock, lock_path, records)
+
+        moved = False
+        try:
+            if destination.exists():
+                destination.replace(backup)
+                moved = True
+
+            staged.replace(destination)
+        except BaseException:
+            records[key] = {**identity, "pending": True}
+            if moved:
+                if destination.is_dir():
+                    rmtree(destination)
+                elif destination.exists():
+                    destination.unlink()
+
+                backup.replace(destination)
+            raise
+
+        records[key] = identity
+        write_installations(lock, lock_path, records)
+
+        if moved:
+            if backup.is_dir():
+                rmtree(backup)
+            else:
+                backup.unlink()
+
+    print(f"Installed {destination}", flush=True)
 
 
 def main() -> None:
@@ -625,12 +810,14 @@ def main() -> None:
 
         # Keep the lock file so concurrent runs of this manifest lock the same file.
         lock_path = manifest.with_name(manifest.name + LOCK_SUFFIX).resolve()
-        with lock_path.open("a+b") as lock:
+        with os.fdopen(os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o666), "r+b") as lock:
             if os.name == "nt":
                 lock.seek(LOCK_OFFSET)
                 locking(lock.fileno(), LK_LOCK, LOCK_BYTES)
             else:
                 flock(lock, LOCK_EX)
+
+            records = read_installations(lock, lock_path)
 
             selected = select_dependencies(
                 cast(list[DependencyEntry], entries),
@@ -640,7 +827,7 @@ def main() -> None:
             )
 
             for dependency in selected:
-                dependency.process(project, values, args.temp_dir, lock_path=lock_path)
+                install_dependency(dependency, project, lock_path, lock, records, args.temp_dir)
 
     except (
         OSError,
