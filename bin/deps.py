@@ -1,4 +1,13 @@
-"""Download and provision pinned dependencies from a JSON manifest."""
+# /// script
+# requires-python = ">=3.14"
+# dependencies = [
+#     "filelock>=4.3",
+#     "httpx>=0.28",
+#     "pydantic>=2.14",
+#     "rich>=15.0",
+# ]
+# ///
+"""Download and provision pinned dependencies from a DEPS manifest."""
 
 from __future__ import annotations
 
@@ -13,7 +22,6 @@ if sys.version_info < MIN_PYTHON_VERSION:
 
 import ast
 import hashlib
-import json
 import operator
 import os
 from argparse import ArgumentParser
@@ -29,22 +37,35 @@ from shutil import copy2, copytree, rmtree
 from stat import S_ISLNK, S_IXGRP, S_IXOTH, S_IXUSR
 from string import Formatter
 from tarfile import TarError, TarFile, TarInfo, data_filter
-from tempfile import NamedTemporaryFile, TemporaryDirectory
-from typing import BinaryIO, Literal, NotRequired, Self, TypedDict, cast
-from urllib.parse import unquote, urlsplit
-from urllib.request import urlopen
+from tempfile import NamedTemporaryFile, TemporaryDirectory, gettempdir
+from typing import Literal, Self, cast
 from zipfile import BadZipFile, ZipFile
 
-if os.name == "nt":
-    from msvcrt import LK_LOCK, locking
-else:
-    from fcntl import LOCK_EX, flock
-
+from filelock import FileLock
+from httpx import URL, Client, HTTPError, HTTPTransport
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    StrictInt,
+    StrictStr,
+    ValidationError,
+    field_validator,
+)
+from rich.progress import (
+    BarColumn,
+    DownloadColumn,
+    Progress,
+    TextColumn,
+    TransferSpeedColumn,
+)
 
 EXIT_FAILURE = 1
 
 CHUNK_SIZE = 1024 * 1024
 DOWNLOAD_TIMEOUT_SECONDS = 30
+DOWNLOAD_RETRIES = 3
 SHA256_HEX_LENGTH = 64
 SHA256_HEX_DIGITS = "0123456789abcdef"
 TEMP_DIRECTORY_PREFIX = "loader-"
@@ -57,11 +78,8 @@ UNIX_EXECUTE_BITS = S_IXUSR | S_IXGRP | S_IXOTH
 
 LOCK_SUFFIX = ".lock"
 BACKUP_SUFFIX = ".old"
-STATE_RECOVERY_SUFFIX = ".tmp"
-LOCK_OFFSET = 0
-LOCK_BYTES = 1
 
-type SettingValue = bool | str | int
+type SettingValue = StrictBool | StrictInt | StrictStr
 type ConditionValue = SettingValue | tuple[ConditionValue, ...]
 type TarMode = Literal["r:", "r:gz", "r:bz2", "r:xz", "r:zst"]
 
@@ -81,7 +99,7 @@ class Type(Enum):
         if override is not None:
             return cls(override)
 
-        path = unquote(urlsplit(location).path).lower()
+        path = URL(location).path.lower()
         for archive_type in sorted(cls, key=lambda item: len(item.value), reverse=True):
             if archive_type is not cls.FILE and path.endswith(archive_type.value):
                 return archive_type
@@ -165,17 +183,21 @@ TAR_READ_MODES: dict[Type, TarMode] = {
 }
 
 
-class RemoteEntry(TypedDict):
+class RemoteEntry(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+
     location: str
     sha256: str
-    type: NotRequired[str]
-    strip_prefix: NotRequired[str]
+    type: str | None = None
+    strip_prefix: str = ""
 
 
-class DependencyEntry(TypedDict):
+class DependencyEntry(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+
     destination: str
     remote: RemoteEntry
-    condition: NotRequired[str | None]
+    condition: str | None = None
 
 
 @dataclass(frozen=True)
@@ -186,23 +208,24 @@ class Remote:
     strip_prefix: Path | None = None
 
     @classmethod
-    def from_dict(
+    def from_entry(
         cls, data: RemoteEntry, values: Mapping[str, SettingValue] | None = None
     ) -> Self:
-        location = expand_string(data["location"], values)
-        digest = expand_string(data["sha256"], values).lower()
+        location = expand_string(data.location, values)
+        digest = expand_string(data.sha256, values).lower()
 
         if len(digest) != SHA256_HEX_LENGTH or any(
             char not in SHA256_HEX_DIGITS for char in digest
         ):
             raise ValueError(f"Invalid SHA-256 digest: {digest}")
 
-        override = data.get("type")
+        override = data.type
         if override is not None:
             override = expand_string(override, values)
 
         remote_type = Type.from_location(location, override)
-        prefix = expand_string(data.get("strip_prefix", ""), values)
+
+        prefix = expand_string(data.strip_prefix, values)
         prefix_path = Path(prefix)
 
         if (
@@ -221,7 +244,47 @@ class Remote:
             strip_prefix=prefix_path if prefix_path.parts else None,
         )
 
-    def download(self, destination: Path, temp_dir: Path | None = None) -> None:
+    def _stream_http(
+        self,
+        client: Client,
+        downloaded: Path,
+        update_digest: Callable[[bytes], None],
+    ) -> None:
+        label = Path(URL(self.location).path).name or self.location
+
+        with (
+            Progress(
+                TextColumn("[bold blue]{task.description}"),
+                BarColumn(),
+                DownloadColumn(),
+                TransferSpeedColumn(),
+                transient=True,
+            ) as progress,
+            client.stream("GET", self.location) as response,
+            downloaded.open("wb") as output,
+        ):
+            response.raise_for_status()
+
+            length_header = response.headers.get("Content-Length")
+            total = (
+                int(length_header)
+                if length_header is not None and length_header.isdigit()
+                else None
+            )
+            task = progress.add_task(label, total=total)
+
+            for chunk in response.iter_bytes(CHUNK_SIZE):
+                update_digest(chunk)
+                output.write(chunk)
+                progress.update(task, advance=len(chunk))
+
+    def download(
+        self,
+        destination: Path,
+        temp_dir: Path | None = None,
+        *,
+        client: Client | None = None,
+    ) -> None:
         if self.strip_prefix is not None and self.type is Type.FILE:
             raise ValueError("strip_prefix requires an archive type")
 
@@ -236,13 +299,17 @@ class Remote:
             digest = hashlib.sha256()
 
             print(f"Downloading {self.location}", flush=True)
-            with (
-                urlopen(self.location, timeout=DOWNLOAD_TIMEOUT_SECONDS) as response,
-                downloaded.open("wb") as output,
-            ):
-                while chunk := response.read(CHUNK_SIZE):
-                    digest.update(chunk)
-                    output.write(chunk)
+
+            if client is None:
+                transport = HTTPTransport(retries=DOWNLOAD_RETRIES)
+                with Client(
+                    follow_redirects=True,
+                    timeout=DOWNLOAD_TIMEOUT_SECONDS,
+                    transport=transport,
+                ) as owned_client:
+                    self._stream_http(owned_client, downloaded, digest.update)
+            else:
+                self._stream_http(client, downloaded, digest.update)
 
             actual = digest.hexdigest()
 
@@ -274,19 +341,20 @@ class Dependency:
     condition: str | None = None
 
     @classmethod
-    def from_dict(
+    def from_entry(
         cls, data: DependencyEntry, values: Mapping[str, SettingValue] | None = None
     ) -> Self:
         return cls(
-            destination=Path(expand_string(data["destination"], values)),
-            remote=Remote.from_dict(data["remote"], values),
-            condition=data.get("condition"),
+            destination=Path(expand_string(data.destination, values)),
+            remote=Remote.from_entry(data.remote, values),
+            condition=data.condition,
         )
 
-    def is_enabled(self, values: Mapping[str, SettingValue]) -> bool:
-        return self.condition is None or enabled(self.condition, values)
-
-    def resolve_destination(self, project: Path, lock_path: Path | None = None) -> Path:
+    def resolve_destination(
+        self,
+        project: Path,
+        protected_paths: tuple[Path, ...] = (),
+    ) -> Path:
         relative = self.destination
 
         if (
@@ -303,26 +371,11 @@ class Dependency:
         if (
             not destination.parent.resolve().is_relative_to(project)
             or destination.is_symlink()
-            or (lock_path is not None and resolved.is_relative_to(lock_path))
+            or any(resolved.is_relative_to(path) for path in protected_paths)
         ):
             raise ValueError(f"Unsafe destination: {relative}")
 
         return resolved
-
-    def process(
-        self,
-        project: Path,
-        values: Mapping[str, SettingValue],
-        temp_dir: Path | None = None,
-        *,
-        lock_path: Path | None = None,
-    ) -> None:
-        if not self.is_enabled(values):
-            return
-
-        destination = self.resolve_destination(project, lock_path)
-        self.remote.download(destination, temp_dir)
-        print(f"Installed {destination}", flush=True)
 
 
 OS_NAMES = {"win32": "win", "darwin": "mac", "linux": "linux"}
@@ -360,6 +413,7 @@ def variables(
     host_machine = machine().lower()
     host_os = OS_NAMES.get(sys.platform, sys.platform)
     host_cpu = CPU_NAMES.get(host_machine, host_machine)
+
     values: dict[str, SettingValue] = {
         "host_os": host_os,
         "host_cpu": host_cpu,
@@ -368,6 +422,7 @@ def variables(
     }
 
     defaults = {} if defaults is None else defaults
+
     for name, value in defaults.items():
         if not valid_setting_name(name):
             raise ValueError(f"Invalid variable name: {name!r}")
@@ -440,11 +495,14 @@ def enabled(source: str, values: Mapping[str, SettingValue]) -> bool:
                 return value
             case ast.Compare(left=left, ops=ops, comparators=items):
                 previous = visit(left)
+
                 for op, item in zip(ops, items):
                     current = visit(item)
                     if not COMPARE[type(op)](previous, current):
                         return False
+
                     previous = current
+
                 return True
 
             case _:
@@ -453,6 +511,7 @@ def enabled(source: str, values: Mapping[str, SettingValue]) -> bool:
                 )
 
     tree = ast.parse(source, mode="eval").body
+
     # Validate even branches skipped by boolean short-circuiting.
     allowed = (
         ast.Constant,
@@ -474,8 +533,10 @@ def enabled(source: str, values: Mapping[str, SettingValue]) -> bool:
     for node in ast.walk(tree):
         if not isinstance(node, allowed):
             raise TypeError(f"Unsupported condition syntax: {type(node).__name__}")
+
         if isinstance(node, ast.Constant) and type(node.value) not in (bool, str, int):
             raise TypeError(f"Unsupported condition literal: {node.value!r}")
+
         if isinstance(node, ast.Name) and node.id not in values:
             raise ValueError(f"Undefined variable {node.id!r} in condition {source!r}")
 
@@ -529,6 +590,7 @@ def publish(source: Path, destination: Path, archive: bool) -> None:
         # Atomic replacement requires the final copy to be on the destination volume.
         with NamedTemporaryFile(dir=destination.parent, delete=False) as handle:
             sibling = Path(handle.name)
+
         try:
             copy2(source, sibling)
             sibling.replace(destination)
@@ -560,25 +622,222 @@ def expand_string(source: str, values: Mapping[str, SettingValue] | None) -> str
     return "".join(parts)
 
 
-def select_dependencies(
-    entries: list[DependencyEntry],
+type ManifestLiteral = (
+    SettingValue | None | list[ManifestLiteral] | dict[str, ManifestLiteral]
+)
+
+
+class Manifest(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+
+    vars: dict[str, SettingValue] = Field(default_factory=dict)
+    includes: list[str] = Field(default_factory=list)
+    packages: list[DependencyEntry] = Field(default_factory=list[DependencyEntry])
+
+
+@dataclass(frozen=True)
+class ScopedPackage:
+    manifest: Path
+    index: int
+    entry: DependencyEntry
+    values: Mapping[str, SettingValue]
+
+
+def evaluate_literal(node: ast.expr, manifest: Path) -> ManifestLiteral:
+    match node:
+        case ast.Constant(value=v) if type(v) in (bool, str, int) or v is None:
+            return cast(SettingValue | None, v)
+        case ast.UnaryOp(op=ast.USub() | ast.UAdd() as op, operand=item):
+            value = evaluate_literal(item, manifest)
+
+            if type(value) is not int:
+                raise TypeError("Unary + and - require an integer")
+
+            return -value if isinstance(op, ast.USub) else value
+        case ast.List(elts=items):
+            return [evaluate_literal(item, manifest) for item in items]
+        case ast.Dict(keys=keys, values=items):
+            result: dict[str, ManifestLiteral] = {}
+
+            for key_node, value_node in zip(keys, items):
+                if key_node is None:
+                    raise TypeError(
+                        f"Dictionary unpacking is not supported in {manifest}"
+                    )
+
+                key = evaluate_literal(key_node, manifest)
+                if not isinstance(key, str):
+                    raise TypeError(
+                        f"Manifest dictionary keys must be strings, got {type(key).__name__}"
+                    )
+
+                if key in result:
+                    raise ValueError(f"Duplicate dictionary key {key!r} in {manifest}")
+
+                result[key] = evaluate_literal(value_node, manifest)
+
+            return result
+        case _:
+            raise TypeError(
+                f"Unsupported manifest expression {type(node).__name__} in {manifest}"
+            )
+
+
+def parse_manifest(manifest: Path) -> Manifest:
+    tree = ast.parse(
+        manifest.read_text(encoding="utf-8"),
+        filename=str(manifest),
+        mode="exec",
+    )
+
+    sections: dict[str, ManifestLiteral] = {}
+
+    for statement in tree.body:
+        if (
+            not isinstance(statement, ast.Assign)
+            or len(statement.targets) != 1
+            or not isinstance(statement.targets[0], ast.Name)
+        ):
+            raise SyntaxError(
+                f"Manifest statements must be top-level assignments in {manifest}"
+            )
+
+        name = statement.targets[0].id
+        if name in sections:
+            raise ValueError(f"Duplicate manifest section {name!r} in {manifest}")
+
+        sections[name] = evaluate_literal(statement.value, manifest)
+
+    parsed = Manifest.model_validate(sections)
+    variables([], parsed.vars)
+
+    return parsed
+
+
+def resolve_include(
+    raw_path: str,
     project: Path,
     values: Mapping[str, SettingValue],
-    lock_path: Path,
+    protected_paths: tuple[Path, ...],
+) -> Path:
+    expanded = expand_string(raw_path, values)
+    relative = Path(expanded)
+
+    if (
+        PureWindowsPath(expanded).anchor
+        or "\\" in expanded
+        or "\0" in expanded
+        or relative.anchor
+        or not relative.parts
+        or ".." in relative.parts
+        or (os.name == "nt" and os.path.isreserved(relative))
+    ):
+        raise ValueError(f"Invalid include path: {expanded!r}")
+
+    candidate = project / relative
+    resolved = candidate.resolve()
+
+    if (
+        not candidate.parent.resolve().is_relative_to(project)
+        or not resolved.is_relative_to(project)
+        or candidate.is_symlink()
+        or resolved in protected_paths
+        or resolved.is_dir()
+    ):
+        raise ValueError(f"Unsafe include path: {expanded!r}")
+
+    return resolved
+
+
+def collect_packages(
+    manifest_path: Path,
+    project: Path,
+    settings: list[str],
+    protected_paths: tuple[Path, ...],
+    *,
+    parent_defaults: Mapping[str, SettingValue] | None = None,
+    active_stack: tuple[Path, ...] = (),
+    seen: set[Path] | None = None,
+    root_manifest: Manifest | None = None,
+) -> list[ScopedPackage]:
+    if seen is None:
+        seen = set()
+
+    if manifest_path in active_stack:
+        chain = " -> ".join(str(path) for path in (*active_stack, manifest_path))
+        raise ValueError(f"Circular include: {chain}")
+
+    if manifest_path in seen:
+        raise ValueError(f"Duplicate include: {manifest_path}")
+
+    seen.add(manifest_path)
+    stack = (*active_stack, manifest_path)
+
+    manifest = (
+        root_manifest if root_manifest is not None else parse_manifest(manifest_path)
+    )
+
+    inherited = {} if parent_defaults is None else dict(parent_defaults)
+    local_defaults = {**inherited, **manifest.vars}
+    values = variables(settings, local_defaults)
+
+    packages: list[ScopedPackage] = []
+
+    for raw_include in manifest.includes:
+        include_path = resolve_include(raw_include, project, values, protected_paths)
+        packages.extend(
+            collect_packages(
+                include_path,
+                project,
+                settings,
+                protected_paths,
+                parent_defaults=local_defaults,
+                active_stack=stack,
+                seen=seen,
+            )
+        )
+
+    for index, entry in enumerate(manifest.packages, start=1):
+        packages.append(
+            ScopedPackage(
+                manifest=manifest_path,
+                index=index,
+                entry=entry,
+                values=values,
+            )
+        )
+
+    return packages
+
+
+def format_package_origin(package: ScopedPackage, project: Path) -> str:
+    try:
+        manifest_label = package.manifest.relative_to(project).as_posix()
+    except ValueError:
+        manifest_label = str(package.manifest)
+
+    return f"{manifest_label} entry {package.index}"
+
+
+def select_dependencies(
+    packages: list[ScopedPackage],
+    project: Path,
+    protected_paths: tuple[Path, ...],
 ) -> list[Dependency]:
     selected: list[Dependency] = []
-    destinations: dict[Path, int] = {}
+    destinations: dict[Path, ScopedPackage] = {}
 
-    for index, entry in enumerate(entries, start=1):
-        condition = entry.get("condition")
-        matches = condition is None or enabled(condition, values)
-        dependency = Dependency.from_dict(entry, values)
+    for scoped in packages:
+        condition = scoped.entry.condition
+        matches = condition is None or enabled(condition, scoped.values)
+        dependency = Dependency.from_entry(scoped.entry, scoped.values)
 
         if not matches:
             continue
 
-        destination = dependency.resolve_destination(project, lock_path)
+        destination = dependency.resolve_destination(project, protected_paths)
         backup = destination.with_name(destination.name + BACKUP_SUFFIX)
+
         for previous in destinations:
             previous_backup = previous.with_name(previous.name + BACKUP_SUFFIX)
             if (
@@ -593,127 +852,64 @@ def select_dependencies(
                     f"Overlapping installation destinations: {previous} and {destination}"
                 )
 
-        previous_index = destinations.get(destination)
+        previous_package = destinations.get(destination)
 
-        if previous_index is not None:
+        if previous_package is not None:
             relative = destination.relative_to(project)
+            first = format_package_origin(previous_package, project)
+            second = format_package_origin(scoped, project)
+
             raise ValueError(
                 f"Duplicate destination {relative.as_posix()!r}: "
-                f"manifest entries {previous_index} and {index} both match"
+                f"{first} and {second} both match"
             )
 
-        destinations[destination] = index
+        destinations[destination] = scoped
         selected.append(dependency)
 
     return selected
 
 
-LOCK_PACKAGES: Literal["packages"] = "packages"
-LOCK_VARIABLES: Literal["variables"] = "variables"
-RECORD_SHA256: Literal["sha256"] = "sha256"
-RECORD_TYPE: Literal["type"] = "type"
-RECORD_STRIP_PREFIX: Literal["strip_prefix"] = "strip_prefix"
-RECORD_RECOVERY_REQUIRED: Literal["recovery_required"] = "recovery_required"
-LOCK_FIELDS = frozenset((LOCK_PACKAGES, LOCK_VARIABLES))
-RECORD_STRING_FIELDS = (RECORD_SHA256, RECORD_TYPE, RECORD_STRIP_PREFIX)
-RECORD_FIELDS = frozenset((*RECORD_STRING_FIELDS, RECORD_RECOVERY_REQUIRED))
+class InstallRecord(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
-
-class InstallRecord(TypedDict):
     sha256: str
     type: str
-    strip_prefix: str
-    recovery_required: bool
+    strip_prefix: str = ""
+    recovery_required: bool = False
 
 
-class InstallationState(TypedDict):
-    packages: dict[str, InstallRecord]
-    variables: dict[str, str]
+class InstallationState(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    packages: dict[str, InstallRecord] = Field(default_factory=dict)
+    variables: dict[str, str] = Field(default_factory=dict)
+
+    @field_validator("variables")
+    @classmethod
+    def validate_variables(cls, value: dict[str, str]) -> dict[str, str]:
+        for name in value:
+            if not valid_setting_name(name) or name in HOST_SETTINGS:
+                raise ValueError(f"Invalid variable {name!r} in lock file")
+
+        return value
 
 
-class InvalidInstallationStateError(ValueError):
-    pass
+def read_installations(state_path: Path) -> InstallationState:
+    if not state_path.exists():
+        return InstallationState()
+
+    contents = state_path.read_bytes()
+    if not contents:
+        return InstallationState()
+
+    return InstallationState.model_validate_json(contents)
 
 
-def read_installations(lock: BinaryIO, lock_path: Path) -> InstallationState:
-    recovery = lock_path.with_name(lock_path.name + STATE_RECOVERY_SUFFIX)
-    lock.seek(0)
-    contents = recovery.read_bytes() if recovery.exists() else lock.read()
+def write_installations(state_path: Path, state: InstallationState) -> None:
+    contents = (state.model_dump_json(indent=2) + "\n").encode("utf-8")
 
-    raw: object = (
-        json.loads(contents) if contents else {LOCK_PACKAGES: {}, LOCK_VARIABLES: {}}
-    )
-
-    if not isinstance(raw, dict):
-        raise InvalidInstallationStateError("Invalid installation state in lock file")
-
-    data = cast(dict[str, object], raw)
-    if frozenset(data) != LOCK_FIELDS:
-        raise InvalidInstallationStateError("Invalid installation state in lock file")
-
-    raw_installed = data[LOCK_PACKAGES]
-    raw_settings = data[LOCK_VARIABLES]
-
-    if not isinstance(raw_installed, dict) or not isinstance(raw_settings, dict):
-        raise InvalidInstallationStateError(
-            "Invalid packages or variables in lock file"
-        )
-
-    installed = cast(dict[object, object], raw_installed)
-    settings = cast(dict[object, object], raw_settings)
-
-    for name, value in settings.items():
-        if (
-            not isinstance(name, str)
-            or not valid_setting_name(name)
-            or name in HOST_SETTINGS
-            or not isinstance(value, str)
-        ):
-            raise InvalidInstallationStateError(
-                "Invalid packages or variables in lock file"
-            )
-
-    for path, record in installed.items():
-        if not isinstance(path, str) or not isinstance(record, dict):
-            raise InvalidInstallationStateError(
-                "Invalid installation state in lock file"
-            )
-
-        fields = cast(dict[str, object], record)
-        if (
-            frozenset(fields) != RECORD_FIELDS
-            or not all(isinstance(fields[field], str) for field in RECORD_STRING_FIELDS)
-            or not isinstance(fields[RECORD_RECOVERY_REQUIRED], bool)
-        ):
-            raise InvalidInstallationStateError(
-                "Invalid installation state in lock file"
-            )
-
-    if recovery.exists():
-        replace_installation_state(lock, contents)
-        recovery.unlink()
-
-    return InstallationState(
-        packages=cast(dict[str, InstallRecord], raw_installed),
-        variables=cast(dict[str, str], raw_settings),
-    )
-
-
-def replace_installation_state(lock: BinaryIO, contents: bytes) -> None:
-    lock.seek(0)
-    lock.write(contents)
-    lock.truncate()
-    lock.flush()
-    os.fsync(lock.fileno())
-
-
-def write_installations(
-    lock: BinaryIO, lock_path: Path, state: InstallationState
-) -> None:
-    contents = (json.dumps(state, sort_keys=True, indent=2) + "\n").encode("utf-8")
-    recovery = lock_path.with_name(lock_path.name + STATE_RECOVERY_SUFFIX)
-
-    with NamedTemporaryFile(dir=lock_path.parent, delete=False) as handle:
+    with NamedTemporaryFile(dir=state_path.parent, delete=False) as handle:
         temporary = Path(handle.name)
         try:
             handle.write(contents)
@@ -724,9 +920,7 @@ def write_installations(
             raise
 
     try:
-        temporary.replace(recovery)
-        replace_installation_state(lock, contents)
-        recovery.unlink()
+        temporary.replace(state_path)
     finally:
         temporary.unlink(missing_ok=True)
 
@@ -734,23 +928,24 @@ def write_installations(
 def install_dependency(
     dependency: Dependency,
     project: Path,
-    lock_path: Path,
-    lock: BinaryIO,
+    state_path: Path,
+    protected_paths: tuple[Path, ...],
     state: InstallationState,
+    client: Client,
     temp_dir: Path | None,
 ) -> None:
-    records = state[LOCK_PACKAGES]
-    destination = dependency.resolve_destination(project, lock_path)
+    records = state.packages
+    destination = dependency.resolve_destination(project, protected_paths)
     key = str(destination)
     remote = dependency.remote
-    identity: InstallRecord = {
-        RECORD_SHA256: remote.sha256,
-        RECORD_TYPE: remote.type.value,
-        RECORD_STRIP_PREFIX: remote.strip_prefix.as_posix()
-        if remote.strip_prefix
-        else "",
-        RECORD_RECOVERY_REQUIRED: False,
-    }
+
+    identity = InstallRecord(
+        sha256=remote.sha256,
+        type=remote.type.value,
+        strip_prefix=remote.strip_prefix.as_posix() if remote.strip_prefix else "",
+        recovery_required=False,
+    )
+
     previous = records.get(key)
     backup = destination.with_name(destination.name + BACKUP_SUFFIX)
 
@@ -758,7 +953,7 @@ def install_dependency(
         if previous is None or backup.is_symlink():
             raise FileExistsError(f"Unrecognized installation backup: {backup}")
 
-        if previous[RECORD_RECOVERY_REQUIRED]:
+        if previous.recovery_required:
             if destination.is_dir():
                 rmtree(destination)
             elif destination.exists():
@@ -773,19 +968,21 @@ def install_dependency(
     exists = (
         destination.is_dir() if remote.type is not Type.FILE else destination.is_file()
     )
+
     if exists and previous == identity:
         print(f"Already installed {destination}", flush=True)
         return
 
     destination.parent.mkdir(parents=True, exist_ok=True)
+
     with TemporaryDirectory(
         prefix=TEMP_DIRECTORY_PREFIX, dir=destination.parent
     ) as temporary:
         staged = Path(temporary) / "package"
-        remote.download(staged, temp_dir)
+        remote.download(staged, temp_dir, client=client)
 
-        records[key] = {**identity, RECORD_RECOVERY_REQUIRED: True}
-        write_installations(lock, lock_path, state)
+        records[key] = identity.model_copy(update={"recovery_required": True})
+        write_installations(state_path, state)
 
         moved = False
         try:
@@ -795,7 +992,8 @@ def install_dependency(
 
             staged.replace(destination)
         except BaseException:
-            records[key] = {**identity, RECORD_RECOVERY_REQUIRED: True}
+            records[key] = identity.model_copy(update={"recovery_required": True})
+
             if moved:
                 if destination.is_dir():
                     rmtree(destination)
@@ -803,10 +1001,11 @@ def install_dependency(
                     destination.unlink()
 
                 backup.replace(destination)
+
             raise
 
         records[key] = identity
-        write_installations(lock, lock_path, state)
+        write_installations(state_path, state)
 
         if moved:
             if backup.is_dir():
@@ -819,7 +1018,13 @@ def install_dependency(
 
 def main() -> None:
     parser = ArgumentParser(description=__doc__)
-    parser.add_argument("manifest", type=Path, help="Dependency JSON file")
+    parser.add_argument(
+        "manifest",
+        nargs="?",
+        type=Path,
+        default=Path("DEPS"),
+        help="Dependency manifest file (default: DEPS)",
+    )
     parser.add_argument(
         "--temp-dir",
         type=Path,
@@ -832,73 +1037,71 @@ def main() -> None:
         metavar="NAME=VALUE",
         help="Set a target or custom variable (repeatable; saved in the lock file until overridden)",
     )
+
     args = parser.parse_args()
 
     try:
         project = Path.cwd().resolve()
         manifest = args.manifest.resolve()
-        document: object = json.loads(manifest.read_text(encoding="utf-8"))
+        root_manifest = parse_manifest(manifest)
 
-        if not isinstance(document, dict):
-            raise TypeError("Manifest must be an object with a packages array")
+        state_path = manifest.with_name(manifest.name + LOCK_SUFFIX).resolve()
+        state_key = hashlib.sha256(str(state_path).encode("utf-8")).hexdigest()
+        guard_path = (
+            Path(gettempdir()) / f"{TEMP_DIRECTORY_PREFIX}{state_key}{LOCK_SUFFIX}"
+        )
+        protected_paths = (state_path,)
 
-        manifest_fields = cast(dict[str, object], document)
-        entries = manifest_fields.get("packages")
-        defaults = manifest_fields.get("vars", {})
+        with FileLock(guard_path):
+            state = read_installations(state_path)
+            settings = dict(state.variables)
 
-        if not isinstance(defaults, dict):
-            raise TypeError("Manifest vars must be an object")
-        if not isinstance(entries, list):
-            raise TypeError("Manifest packages must be an array")
-
-        # Keep the lock file so concurrent runs of this manifest lock the same file.
-        lock_path = manifest.with_name(manifest.name + LOCK_SUFFIX).resolve()
-        with os.fdopen(
-            os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o666), "r+b"
-        ) as lock:
-            if os.name == "nt":
-                lock.seek(LOCK_OFFSET)
-                locking(lock.fileno(), LK_LOCK, LOCK_BYTES)
-            else:
-                flock(lock, LOCK_EX)
-
-            state = read_installations(lock, lock_path)
-            settings = dict(state[LOCK_VARIABLES])
             # Validate CLI syntax before merging it with saved assignments.
-            variables(args.set, cast(dict[str, object], defaults))
+            variables(args.set, root_manifest.vars)
+
             for setting in args.set:
                 name, _, raw = setting.partition("=")
                 settings[name] = raw
-            values = variables(
-                [f"{name}={raw}" for name, raw in settings.items()],
-                cast(dict[str, object], defaults),
-            )
 
-            selected = select_dependencies(
-                cast(list[DependencyEntry], entries),
+            packages = collect_packages(
+                manifest,
                 project,
-                values,
-                lock_path,
+                [f"{name}={raw}" for name, raw in settings.items()],
+                protected_paths,
+                root_manifest=root_manifest,
             )
+            selected = select_dependencies(packages, project, protected_paths)
 
-            state[LOCK_VARIABLES] = settings
-            write_installations(lock, lock_path, state)
+            state.variables = settings
+            write_installations(state_path, state)
 
-            for dependency in selected:
-                install_dependency(
-                    dependency, project, lock_path, lock, state, args.temp_dir
-                )
+            transport = HTTPTransport(retries=DOWNLOAD_RETRIES)
+            with Client(
+                follow_redirects=True,
+                timeout=DOWNLOAD_TIMEOUT_SECONDS,
+                transport=transport,
+            ) as client:
+                for dependency in selected:
+                    install_dependency(
+                        dependency,
+                        project,
+                        state_path,
+                        protected_paths,
+                        state,
+                        client,
+                        args.temp_dir,
+                    )
 
             destinations = {
-                str(dependency.resolve_destination(project, lock_path))
+                str(dependency.resolve_destination(project, protected_paths))
                 for dependency in selected
             }
-            state[LOCK_PACKAGES] = {
+            state.packages = {
                 path: record
-                for path, record in state[LOCK_PACKAGES].items()
+                for path, record in state.packages.items()
                 if path in destinations
             }
-            write_installations(lock, lock_path, state)
+            write_installations(state_path, state)
 
     except (
         OSError,
@@ -911,6 +1114,8 @@ def main() -> None:
         BadZipFile,
         EOFError,
         AttributeError,
+        HTTPError,
+        ValidationError,
     ) as error:
         parser.exit(EXIT_FAILURE, f"loader: error: {error}\n")
 
