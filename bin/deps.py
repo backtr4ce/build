@@ -1,5 +1,7 @@
 """Download and provision pinned dependencies from a JSON manifest."""
 
+from __future__ import annotations
+
 import sys
 
 MIN_PYTHON_VERSION = (3, 14)
@@ -28,7 +30,8 @@ from stat import S_ISLNK, S_IXGRP, S_IXOTH, S_IXUSR
 from string import Formatter
 from tarfile import TarError, TarFile, TarInfo, data_filter
 from tempfile import NamedTemporaryFile, TemporaryDirectory
-from typing import Literal, NotRequired, Self, TypedDict, cast
+from typing import BinaryIO, Literal, NotRequired, Self, TypedDict, cast
+from urllib.parse import unquote, urlsplit
 from urllib.request import urlopen
 from zipfile import BadZipFile, ZipFile
 
@@ -53,6 +56,8 @@ ZIP_UNIX_MODE_SHIFT = 16
 UNIX_EXECUTE_BITS = S_IXUSR | S_IXGRP | S_IXOTH
 
 LOCK_SUFFIX = ".lock"
+BACKUP_SUFFIX = ".old"
+STATE_RECOVERY_SUFFIX = ".tmp"
 LOCK_OFFSET = 0
 LOCK_BYTES = 1
 
@@ -70,6 +75,18 @@ class Type(Enum):
     TARZST = ".tar.zst"
     TZST = ".tzst"
     ZIP = ".zip"
+
+    @classmethod
+    def from_location(cls, location: str, override: str | None = None) -> Type:
+        if override is not None:
+            return cls(override)
+
+        path = unquote(urlsplit(location).path).lower()
+        for archive_type in sorted(cls, key=lambda item: len(item.value), reverse=True):
+            if archive_type is not cls.FILE and path.endswith(archive_type.value):
+                return archive_type
+
+        return cls.FILE
 
     def unarchive(self, source: Path, destination: Path) -> None:
         if self is Type.ZIP:
@@ -169,17 +186,23 @@ class Remote:
     strip_prefix: Path | None = None
 
     @classmethod
-    def from_dict(cls, data: RemoteEntry) -> Self:
-        location = data["location"]
-        digest = data["sha256"].lower()
+    def from_dict(
+        cls, data: RemoteEntry, values: Mapping[str, SettingValue] | None = None
+    ) -> Self:
+        location = expand_string(data["location"], values)
+        digest = expand_string(data["sha256"], values).lower()
 
         if len(digest) != SHA256_HEX_LENGTH or any(
             char not in SHA256_HEX_DIGITS for char in digest
         ):
             raise ValueError(f"Invalid SHA-256 digest: {digest}")
 
-        remote_type = Type(data.get("type", Type.FILE.value))
-        prefix = data.get("strip_prefix", "")
+        override = data.get("type")
+        if override is not None:
+            override = expand_string(override, values)
+
+        remote_type = Type.from_location(location, override)
+        prefix = expand_string(data.get("strip_prefix", ""), values)
         prefix_path = Path(prefix)
 
         if (
@@ -225,8 +248,10 @@ class Remote:
 
             if actual != self.sha256:
                 raise ValueError(
-                    f"SHA-256 mismatch for {self.location}: "
-                    f"expected {self.sha256}, got {actual}"
+                    f"SHA-256 mismatch:\n"
+                    f"  URL:      {self.location}\n"
+                    f"  Expected: {self.sha256}\n"
+                    f"  Actual:   {actual}"
                 )
 
             if self.type is not Type.FILE:
@@ -249,10 +274,12 @@ class Dependency:
     condition: str | None = None
 
     @classmethod
-    def from_dict(cls, data: DependencyEntry) -> Self:
+    def from_dict(
+        cls, data: DependencyEntry, values: Mapping[str, SettingValue] | None = None
+    ) -> Self:
         return cls(
-            destination=Path(data["destination"]),
-            remote=Remote.from_dict(data["remote"]),
+            destination=Path(expand_string(data["destination"], values)),
+            remote=Remote.from_dict(data["remote"], values),
             condition=data.get("condition"),
         )
 
@@ -492,12 +519,12 @@ def publish(source: Path, destination: Path, archive: bool) -> None:
             raise
 
     if archive:
-        destination.mkdir()
-        try:
-            copytree(source, destination, symlinks=True, dirs_exist_ok=True)
-        except BaseException:
-            rmtree(destination)
-            raise
+        with TemporaryDirectory(
+            prefix=TEMP_DIRECTORY_PREFIX, dir=destination.parent
+        ) as temporary:
+            sibling = Path(temporary) / "archive"
+            copytree(source, sibling, symlinks=True)
+            sibling.replace(destination)
     else:
         # Atomic replacement requires the final copy to be on the destination volume.
         with NamedTemporaryFile(dir=destination.parent, delete=False) as handle:
@@ -509,41 +536,28 @@ def publish(source: Path, destination: Path, archive: bool) -> None:
             sibling.unlink(missing_ok=True)
 
 
-def expand_package(
-    entry: DependencyEntry, values: Mapping[str, SettingValue]
-) -> DependencyEntry:
+def expand_string(source: str, values: Mapping[str, SettingValue] | None) -> str:
+    if values is None:
+        return source
+
     formatter = Formatter()
+    parts: list[str] = []
 
-    def expand(source: str) -> str:
-        parts: list[str] = []
+    for literal, name, format_spec, conversion in formatter.parse(source):
+        parts.append(literal)
 
-        for literal, name, format_spec, conversion in formatter.parse(source):
-            parts.append(literal)
+        if name is None:
+            continue
 
-            if name is None:
-                continue
+        if not valid_setting_name(name) or format_spec or conversion:
+            raise ValueError(f"Expected a variable name in placeholder {{{name}}}")
 
-            if not valid_setting_name(name) or format_spec or conversion:
-                raise ValueError(f"Expected a variable name in placeholder {{{name}}}")
+        if name not in values:
+            raise ValueError(f"Undefined variable {name!r} in package placeholder")
 
-            if name not in values:
-                raise ValueError(f"Undefined variable {name!r} in package placeholder")
+        parts.append(str(values[name]))
 
-            parts.append(str(values[name]))
-
-        return "".join(parts)
-
-    remote = entry["remote"]
-    return {
-        "destination": expand(entry["destination"]),
-        "condition": entry.get("condition"),
-        "remote": {
-            "location": expand(remote["location"]),
-            "sha256": expand(remote["sha256"]),
-            "type": expand(remote.get("type", Type.FILE.value)),
-            "strip_prefix": expand(remote.get("strip_prefix", "")),
-        },
-    }
+    return "".join(parts)
 
 
 def select_dependencies(
@@ -551,8 +565,6 @@ def select_dependencies(
     project: Path,
     values: Mapping[str, SettingValue],
     lock_path: Path,
-    *,
-    interpolate: bool = False,
 ) -> list[Dependency]:
     selected: list[Dependency] = []
     destinations: dict[Path, int] = {}
@@ -560,15 +572,27 @@ def select_dependencies(
     for index, entry in enumerate(entries, start=1):
         condition = entry.get("condition")
         matches = condition is None or enabled(condition, values)
-
-        if interpolate:
-            entry = expand_package(entry, values)
+        dependency = Dependency.from_dict(entry, values)
 
         if not matches:
             continue
 
-        dependency = Dependency.from_dict(entry)
         destination = dependency.resolve_destination(project, lock_path)
+        backup = destination.with_name(destination.name + BACKUP_SUFFIX)
+        for previous in destinations:
+            previous_backup = previous.with_name(previous.name + BACKUP_SUFFIX)
+            if (
+                destination.is_relative_to(previous)
+                or previous.is_relative_to(destination)
+                or destination.is_relative_to(previous_backup)
+                or previous_backup.is_relative_to(destination)
+                or previous.is_relative_to(backup)
+                or backup.is_relative_to(previous)
+            ) and destination != previous:
+                raise ValueError(
+                    f"Overlapping installation destinations: {previous} and {destination}"
+                )
+
         previous_index = destinations.get(destination)
 
         if previous_index is not None:
@@ -584,6 +608,215 @@ def select_dependencies(
     return selected
 
 
+LOCK_PACKAGES: Literal["packages"] = "packages"
+LOCK_VARIABLES: Literal["variables"] = "variables"
+RECORD_SHA256: Literal["sha256"] = "sha256"
+RECORD_TYPE: Literal["type"] = "type"
+RECORD_STRIP_PREFIX: Literal["strip_prefix"] = "strip_prefix"
+RECORD_RECOVERY_REQUIRED: Literal["recovery_required"] = "recovery_required"
+LOCK_FIELDS = frozenset((LOCK_PACKAGES, LOCK_VARIABLES))
+RECORD_STRING_FIELDS = (RECORD_SHA256, RECORD_TYPE, RECORD_STRIP_PREFIX)
+RECORD_FIELDS = frozenset((*RECORD_STRING_FIELDS, RECORD_RECOVERY_REQUIRED))
+
+
+class InstallRecord(TypedDict):
+    sha256: str
+    type: str
+    strip_prefix: str
+    recovery_required: bool
+
+
+class InstallationState(TypedDict):
+    packages: dict[str, InstallRecord]
+    variables: dict[str, str]
+
+
+class InvalidInstallationStateError(ValueError):
+    pass
+
+
+def read_installations(lock: BinaryIO, lock_path: Path) -> InstallationState:
+    recovery = lock_path.with_name(lock_path.name + STATE_RECOVERY_SUFFIX)
+    lock.seek(0)
+    contents = recovery.read_bytes() if recovery.exists() else lock.read()
+
+    raw: object = (
+        json.loads(contents) if contents else {LOCK_PACKAGES: {}, LOCK_VARIABLES: {}}
+    )
+
+    if not isinstance(raw, dict):
+        raise InvalidInstallationStateError("Invalid installation state in lock file")
+
+    data = cast(dict[str, object], raw)
+    if frozenset(data) != LOCK_FIELDS:
+        raise InvalidInstallationStateError("Invalid installation state in lock file")
+
+    raw_installed = data[LOCK_PACKAGES]
+    raw_settings = data[LOCK_VARIABLES]
+
+    if not isinstance(raw_installed, dict) or not isinstance(raw_settings, dict):
+        raise InvalidInstallationStateError(
+            "Invalid packages or variables in lock file"
+        )
+
+    installed = cast(dict[object, object], raw_installed)
+    settings = cast(dict[object, object], raw_settings)
+
+    for name, value in settings.items():
+        if (
+            not isinstance(name, str)
+            or not valid_setting_name(name)
+            or name in HOST_SETTINGS
+            or not isinstance(value, str)
+        ):
+            raise InvalidInstallationStateError(
+                "Invalid packages or variables in lock file"
+            )
+
+    for path, record in installed.items():
+        if not isinstance(path, str) or not isinstance(record, dict):
+            raise InvalidInstallationStateError(
+                "Invalid installation state in lock file"
+            )
+
+        fields = cast(dict[str, object], record)
+        if (
+            frozenset(fields) != RECORD_FIELDS
+            or not all(isinstance(fields[field], str) for field in RECORD_STRING_FIELDS)
+            or not isinstance(fields[RECORD_RECOVERY_REQUIRED], bool)
+        ):
+            raise InvalidInstallationStateError(
+                "Invalid installation state in lock file"
+            )
+
+    if recovery.exists():
+        replace_installation_state(lock, contents)
+        recovery.unlink()
+
+    return InstallationState(
+        packages=cast(dict[str, InstallRecord], raw_installed),
+        variables=cast(dict[str, str], raw_settings),
+    )
+
+
+def replace_installation_state(lock: BinaryIO, contents: bytes) -> None:
+    lock.seek(0)
+    lock.write(contents)
+    lock.truncate()
+    lock.flush()
+    os.fsync(lock.fileno())
+
+
+def write_installations(
+    lock: BinaryIO, lock_path: Path, state: InstallationState
+) -> None:
+    contents = (json.dumps(state, sort_keys=True, indent=2) + "\n").encode("utf-8")
+    recovery = lock_path.with_name(lock_path.name + STATE_RECOVERY_SUFFIX)
+
+    with NamedTemporaryFile(dir=lock_path.parent, delete=False) as handle:
+        temporary = Path(handle.name)
+        try:
+            handle.write(contents)
+            handle.flush()
+            os.fsync(handle.fileno())
+        except BaseException:
+            temporary.unlink(missing_ok=True)
+            raise
+
+    try:
+        temporary.replace(recovery)
+        replace_installation_state(lock, contents)
+        recovery.unlink()
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def install_dependency(
+    dependency: Dependency,
+    project: Path,
+    lock_path: Path,
+    lock: BinaryIO,
+    state: InstallationState,
+    temp_dir: Path | None,
+) -> None:
+    records = state[LOCK_PACKAGES]
+    destination = dependency.resolve_destination(project, lock_path)
+    key = str(destination)
+    remote = dependency.remote
+    identity: InstallRecord = {
+        RECORD_SHA256: remote.sha256,
+        RECORD_TYPE: remote.type.value,
+        RECORD_STRIP_PREFIX: remote.strip_prefix.as_posix()
+        if remote.strip_prefix
+        else "",
+        RECORD_RECOVERY_REQUIRED: False,
+    }
+    previous = records.get(key)
+    backup = destination.with_name(destination.name + BACKUP_SUFFIX)
+
+    if backup.exists() or backup.is_symlink():
+        if previous is None or backup.is_symlink():
+            raise FileExistsError(f"Unrecognized installation backup: {backup}")
+
+        if previous[RECORD_RECOVERY_REQUIRED]:
+            if destination.is_dir():
+                rmtree(destination)
+            elif destination.exists():
+                destination.unlink()
+
+            backup.replace(destination)
+        elif backup.is_dir():
+            rmtree(backup)
+        else:
+            backup.unlink()
+
+    exists = (
+        destination.is_dir() if remote.type is not Type.FILE else destination.is_file()
+    )
+    if exists and previous == identity:
+        print(f"Already installed {destination}", flush=True)
+        return
+
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(
+        prefix=TEMP_DIRECTORY_PREFIX, dir=destination.parent
+    ) as temporary:
+        staged = Path(temporary) / "package"
+        remote.download(staged, temp_dir)
+
+        records[key] = {**identity, RECORD_RECOVERY_REQUIRED: True}
+        write_installations(lock, lock_path, state)
+
+        moved = False
+        try:
+            if destination.exists():
+                destination.replace(backup)
+                moved = True
+
+            staged.replace(destination)
+        except BaseException:
+            records[key] = {**identity, RECORD_RECOVERY_REQUIRED: True}
+            if moved:
+                if destination.is_dir():
+                    rmtree(destination)
+                elif destination.exists():
+                    destination.unlink()
+
+                backup.replace(destination)
+            raise
+
+        records[key] = identity
+        write_installations(lock, lock_path, state)
+
+        if moved:
+            if backup.is_dir():
+                rmtree(backup)
+            else:
+                backup.unlink()
+
+    print(f"Installed {destination}", flush=True)
+
+
 def main() -> None:
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("manifest", type=Path, help="Dependency JSON file")
@@ -597,7 +830,7 @@ def main() -> None:
         action="append",
         default=[],
         metavar="NAME=VALUE",
-        help="Set a target or custom variable (repeatable)",
+        help="Set a target or custom variable (repeatable; saved in the lock file until overridden)",
     )
     args = parser.parse_args()
 
@@ -605,42 +838,67 @@ def main() -> None:
         project = Path.cwd().resolve()
         manifest = args.manifest.resolve()
         document: object = json.loads(manifest.read_text(encoding="utf-8"))
-        defaults: object = {}
-        entries: object = document
 
-        if isinstance(document, dict):
-            manifest_fields = cast(dict[str, object], document)
-            entries = manifest_fields.get("packages")
-            defaults = manifest_fields.get("vars", {})
+        if not isinstance(document, dict):
+            raise TypeError("Manifest must be an object with a packages array")
+
+        manifest_fields = cast(dict[str, object], document)
+        entries = manifest_fields.get("packages")
+        defaults = manifest_fields.get("vars", {})
 
         if not isinstance(defaults, dict):
             raise TypeError("Manifest vars must be an object")
         if not isinstance(entries, list):
-            raise TypeError(
-                "Manifest must be an array or an object with a packages array"
-            )
-
-        values = variables(args.set, cast(dict[str, object], defaults))
+            raise TypeError("Manifest packages must be an array")
 
         # Keep the lock file so concurrent runs of this manifest lock the same file.
         lock_path = manifest.with_name(manifest.name + LOCK_SUFFIX).resolve()
-        with lock_path.open("a+b") as lock:
+        with os.fdopen(
+            os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o666), "r+b"
+        ) as lock:
             if os.name == "nt":
                 lock.seek(LOCK_OFFSET)
                 locking(lock.fileno(), LK_LOCK, LOCK_BYTES)
             else:
                 flock(lock, LOCK_EX)
 
+            state = read_installations(lock, lock_path)
+            settings = dict(state[LOCK_VARIABLES])
+            # Validate CLI syntax before merging it with saved assignments.
+            variables(args.set, cast(dict[str, object], defaults))
+            for setting in args.set:
+                name, _, raw = setting.partition("=")
+                settings[name] = raw
+            values = variables(
+                [f"{name}={raw}" for name, raw in settings.items()],
+                cast(dict[str, object], defaults),
+            )
+
             selected = select_dependencies(
                 cast(list[DependencyEntry], entries),
                 project,
                 values,
                 lock_path,
-                interpolate=isinstance(document, dict),
             )
 
+            state[LOCK_VARIABLES] = settings
+            write_installations(lock, lock_path, state)
+
             for dependency in selected:
-                dependency.process(project, values, args.temp_dir, lock_path=lock_path)
+                install_dependency(
+                    dependency, project, lock_path, lock, state, args.temp_dir
+                )
+
+            destinations = {
+                str(dependency.resolve_destination(project, lock_path))
+                for dependency in selected
+            }
+            state[LOCK_PACKAGES] = {
+                path: record
+                for path, record in state[LOCK_PACKAGES].items()
+                if path in destinations
+            }
+            write_installations(lock, lock_path, state)
 
     except (
         OSError,
