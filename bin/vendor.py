@@ -13,9 +13,9 @@ extracted straight into the work tree, so a deleted tree can be restored from
 the cache without touching the network.
 
 Commands:
-  sync    install or update dependencies (default)
+  sync    install or update dependencies
   status  show what is installed and cached
-  revert  remove installed dependencies (optionally their cached archives)
+  remove remove installed dependencies (optionally their cached archives)
 """
 
 from __future__ import annotations
@@ -73,7 +73,21 @@ class BinarySink(Protocol):
 TOOL_NAME = "vendor"
 ENV_CACHE_DIR = "VENDOR_CACHE_DIR"
 DEFAULT_CACHE_DIR = Path(".cache") / TOOL_NAME
+
+CACHE_ARCHIVES_DIR = "archives"
+CACHE_STATE_DIR = "state"
+CACHE_LOCKS_DIR = "locks"
+CACHE_BACKUPS_DIR = "backups"
+CACHE_IGNORE_FILE = ".gitignore"
+
 STAGING_PREFIX = f".{TOOL_NAME}-"
+STAGING_DIR_NAME = "extracted"
+STAGING_FILE_NAME = "package"
+DOWNLOAD_TEMP_SUFFIX = ".part"
+
+COMMAND_SYNC = "sync"
+COMMAND_STATUS = "status"
+COMMAND_REMOVE = "remove"
 
 EXIT_FAILURE = 1
 
@@ -90,8 +104,6 @@ ZIP_UNIX_SYSTEM = 3
 ZIP_UNIX_MODE_SHIFT = 16
 UNIX_EXECUTE_BITS = S_IXUSR | S_IXGRP | S_IXOTH
 
-BACKUP_SUFFIX = ".old"
-
 type SettingValue = StrictBool | StrictInt | StrictStr
 type ConditionValue = SettingValue | tuple[ConditionValue, ...]
 type TarMode = Literal["r:", "r:gz", "r:bz2", "r:xz", "r:zst"]
@@ -104,7 +116,6 @@ class Type(Enum):
     TARBZ2 = ".tar.bz2"
     TARXZ = ".tar.xz"
     TARZST = ".tar.zst"
-    TZST = ".tzst"
     ZIP = ".zip"
 
     @classmethod
@@ -192,7 +203,6 @@ TAR_READ_MODES: dict[Type, TarMode] = {
     Type.TARBZ2: "r:bz2",
     Type.TARXZ: "r:xz",
     Type.TARZST: "r:zst",
-    Type.TZST: "r:zst",
 }
 
 
@@ -224,7 +234,6 @@ def file_sha256(path: Path) -> str:
 
 
 def remove_path(path: Path) -> None:
-    """Remove a file, link or directory tree without following links."""
 
     def make_writable(function: Callable[[str], object], name: str, _: object) -> None:
         os.chmod(name, S_IWRITE)
@@ -246,26 +255,34 @@ class Cache:
 
     @property
     def archives(self) -> Path:
-        return self.root / "archives"
+        return self.root / CACHE_ARCHIVES_DIR
 
     @staticmethod
     def _key(manifest: Path) -> str:
         return hashlib.sha256(str(manifest).encode("utf-8")).hexdigest()[:16]
 
     def state_path(self, manifest: Path) -> Path:
-        return self.root / "state" / f"{self._key(manifest)}.json"
+        return self.root / CACHE_STATE_DIR / f"{self._key(manifest)}.json"
 
     def lock_path(self, manifest: Path) -> Path:
-        return self.root / "locks" / f"{self._key(manifest)}.lock"
+        return self.root / CACHE_LOCKS_DIR / f"{self._key(manifest)}.lock"
 
     def archive_path(self, remote: Remote) -> Path:
         return self.archives / remote.archive_name()
 
+    def backup_path(self, manifest: Path, destination: Path) -> Path:
+        digest = hashlib.sha256(os.fsencode(destination)).hexdigest()
+        return self.root / CACHE_BACKUPS_DIR / self._key(manifest) / digest
+
     def ensure(self) -> None:
-        for directory in (self.archives, self.root / "state", self.root / "locks"):
+        for directory in (
+            self.archives,
+            self.root / CACHE_STATE_DIR,
+            self.root / CACHE_LOCKS_DIR,
+        ):
             directory.mkdir(parents=True, exist_ok=True)
 
-        ignore = self.root / ".gitignore"
+        ignore = self.root / CACHE_IGNORE_FILE
         if not ignore.exists():
             ignore.write_text("*\n", encoding="utf-8")
 
@@ -318,23 +335,17 @@ class Remote:
         )
 
     def archive_name(self) -> str:
-        """Content-addressed cache file name: the pinned digest plus a readable tail."""
         name = Path(URL(self.location).path).name
         readable = sub(r"[^A-Za-z0-9._-]", "_", name)[-100:].lstrip(".")
         return f"{self.sha256}-{readable or 'download'}"
 
     def unpack(self, archive: Path, staging: Path) -> Path:
-        """Materialize the cached archive inside `staging` and return the result.
-
-        `staging` must be on the destination's volume so the result can be
-        renamed into place.
-        """
         if self.type is Type.FILE:
-            staged = staging / "package"
+            staged = staging / STAGING_FILE_NAME
             copyfile(archive, staged)
             return staged
 
-        extracted = staging / "extracted"
+        extracted = staging / STAGING_DIR_NAME
         extracted.mkdir()
         self.type.unarchive(archive, extracted)
 
@@ -345,8 +356,6 @@ class Remote:
 
 
 class Fetcher:
-    """Downloads pinned archives into the cache; safe to call from many threads."""
-
     def __init__(
         self, cache: Cache, client: Client, log: Callable[[str], None]
     ) -> None:
@@ -357,7 +366,6 @@ class Fetcher:
         self._locks: defaultdict[Path, threading.Lock] = defaultdict(threading.Lock)
 
     def fetch(self, remote: Remote) -> Path:
-        """Return the verified cached archive for `remote`, downloading if needed."""
         path = self._cache.archive_path(remote)
 
         with self._guard:
@@ -377,7 +385,7 @@ class Fetcher:
             self.log(f"Downloading {remote.location}")
 
             with NamedTemporaryFile(
-                dir=path.parent, prefix=".", suffix=".part", delete=False
+                dir=path.parent, prefix=".", suffix=DOWNLOAD_TEMP_SUFFIX, delete=False
             ) as handle:
                 part = Path(handle.name)
                 try:
@@ -491,7 +499,7 @@ def valid_setting_name(name: str) -> bool:
 
 
 def variables(
-    settings: list[str], defaults: Mapping[str, object] | None = None
+    settings: list[str], defaults: Mapping[str, SettingValue] | None = None
 ) -> dict[str, SettingValue]:
     host_machine = machine().lower()
     host_os = OS_NAMES.get(sys.platform, sys.platform)
@@ -512,9 +520,6 @@ def variables(
 
         if name in HOST_SETTINGS:
             raise ValueError(f"{name} is read-only")
-
-        if not isinstance(value, (bool, str, int)):
-            raise TypeError(f"Variable {name!r} must be a boolean, string, or integer")
 
         if name in TARGET_SETTINGS and not isinstance(value, str):
             raise TypeError(f"Variable {name!r} must be a string")
@@ -593,8 +598,7 @@ def enabled(source: str, values: Mapping[str, SettingValue]) -> bool:
                     f"Unsupported condition expression: {type(node).__name__}"
                 )
 
-    parsed = ast.parse(source, mode="eval")
-    tree = parsed.body
+    tree = ast.parse(source, mode="eval").body
 
     # Validate even branches skipped by boolean short-circuiting.
     allowed = (
@@ -893,18 +897,10 @@ def select_dependencies(
             continue
 
         destination = dependency.resolve_destination(project, protected_paths)
-        backup = destination.with_name(destination.name + BACKUP_SUFFIX)
-
         for previous in destinations:
-            previous_backup = previous.with_name(previous.name + BACKUP_SUFFIX)
-            if (
-                destination.is_relative_to(previous)
-                or previous.is_relative_to(destination)
-                or destination.is_relative_to(previous_backup)
-                or previous_backup.is_relative_to(destination)
-                or previous.is_relative_to(backup)
-                or backup.is_relative_to(previous)
-            ) and destination != previous:
+            if destination.is_relative_to(previous) or previous.is_relative_to(
+                destination
+            ):
                 raise ValueError(
                     f"Overlapping installation destinations: {previous} and {destination}"
                 )
@@ -939,8 +935,8 @@ class InstallRecord(BaseModel):
 class InstallationState(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    packages: dict[str, InstallRecord] = Field(default_factory=dict)
-    variables: dict[str, str] = Field(default_factory=dict)
+    packages: dict[str, InstallRecord] = {}
+    variables: dict[str, str] = {}
 
     @field_validator("variables")
     @classmethod
@@ -958,7 +954,7 @@ def read_installations(state_path: Path) -> InstallationState:
 
     contents = state_path.read_bytes()
     if not contents:
-        return InstallationState()
+        raise ValueError(f"Installation state is empty: {state_path}")
 
     return InstallationState.model_validate_json(contents)
 
@@ -996,17 +992,19 @@ class Job:
 
 
 class Installer:
-    """Owns the shared installation state; its methods are thread-safe."""
-
     def __init__(
         self,
         project: Path,
         state_path: Path,
+        cache: Cache,
+        manifest: Path,
         state: InstallationState,
         protected_paths: tuple[Path, ...],
     ) -> None:
         self.project = project
         self.state_path = state_path
+        self.cache = cache
+        self.manifest = manifest
         self.state = state
         self.protected_paths = protected_paths
         self._lock = threading.Lock()
@@ -1055,7 +1053,7 @@ class Installer:
             destination=destination,
             key=str(destination),
             identity=identity,
-            backup=destination.with_name(destination.name + BACKUP_SUFFIX),
+            backup=self.cache.backup_path(self.manifest, destination),
         )
 
     def is_installed(self, job: Job) -> bool:
@@ -1068,7 +1066,6 @@ class Installer:
         return present and self.state.packages.get(job.key) == job.identity
 
     def recover(self, job: Job) -> None:
-        """Resolve a leftover backup from an interrupted install (serial, pre-pool)."""
         previous = self.state.packages.get(job.key)
         backup = job.backup
 
@@ -1079,6 +1076,11 @@ class Installer:
             raise FileExistsError(f"Unrecognized installation backup: {backup}")
 
         if previous.recovery_required:
+            job.destination.parent.mkdir(parents=True, exist_ok=True)
+            if os.stat(backup.parent).st_dev != os.stat(job.destination.parent).st_dev:
+                raise OSError(
+                    f"Cannot atomically restore backup across filesystems: {backup}"
+                )
             remove_path(job.destination)
             backup.replace(job.destination)
         else:
@@ -1090,6 +1092,14 @@ class Installer:
         previous = self.state.packages.get(job.key)
 
         destination.parent.mkdir(parents=True, exist_ok=True)
+        job.backup.parent.mkdir(parents=True, exist_ok=True)
+
+        # Backups and installs are renamed atomically; cross-device copies are unsafe.
+        if os.stat(destination.parent).st_dev != os.stat(job.backup.parent).st_dev:
+            raise OSError(
+                f"Cache backup and installation must share a filesystem: "
+                f"{job.backup.parent} and {destination.parent}"
+            )
 
         # Staging lives beside the destination so the final rename never crosses volumes.
         with TemporaryDirectory(prefix=STAGING_PREFIX, dir=destination.parent) as temp:
@@ -1123,7 +1133,6 @@ class Installer:
 
 
 def resolve_cache_dir(argument: Path | None, project: Path) -> Path:
-    """Precedence: --cache-dir, then $VENDOR_CACHE_DIR, then .cache/vendor."""
     if argument is not None:
         chosen = argument
     elif os.environ.get(ENV_CACHE_DIR):
@@ -1138,6 +1147,7 @@ class Arguments(Namespace):
     manifest: Path
     cache_dir: Path | None
     set: list[str]
+    unset: list[str]
     jobs: int
     download_jobs: int
     command: str | None
@@ -1172,6 +1182,12 @@ def build_context(args: Arguments, *, persist_settings: bool) -> Context:
 
     # Validate CLI syntax before merging it with saved assignments.
     variables(args.set, root_manifest.vars)
+    for name in args.unset:
+        if not valid_setting_name(name) or name in HOST_SETTINGS:
+            raise ValueError(f"Invalid --unset variable: {name!r}")
+
+    for name in args.unset:
+        settings.pop(name, None)
 
     for setting in args.set:
         name, _, raw = setting.partition("=")
@@ -1186,7 +1202,7 @@ def build_context(args: Arguments, *, persist_settings: bool) -> Context:
     )
     selected = select_dependencies(packages, project, protected_paths)
 
-    installer = Installer(project, state_path, state, protected_paths)
+    installer = Installer(project, state_path, cache, manifest, state, protected_paths)
 
     if persist_settings:
         state.variables = settings
@@ -1304,7 +1320,7 @@ def run_status(context: Context) -> int:
     return 0
 
 
-def run_revert(
+def run_remove(
     context: Context,
     names: Sequence[str],
     *,
@@ -1341,11 +1357,7 @@ def run_revert(
 
     def remove(item: tuple[str, Job]) -> str:
         name, job = item
-        records = installer.state.packages
-
-        if job.key in records:
-            remove_path(job.backup)
-
+        remove_path(job.backup)
         remove_path(job.destination)
         return name
 
@@ -1355,7 +1367,7 @@ def run_revert(
         for name in targets:
             print(f"{verb} {name}")
     else:
-        with ThreadPoolExecutor(jobs, "revert") as pool:
+        with ThreadPoolExecutor(jobs, COMMAND_REMOVE) as pool:
             for name in pool.map(remove, targets.items()):
                 print(f"{verb} {name}", flush=True)
 
@@ -1381,7 +1393,7 @@ def run_revert(
 
 
 def add_common_options(parser: ArgumentParser, *, subcommand: bool) -> None:
-    """Options shared by every command; subcommands must not clobber parsed defaults."""
+    # argparse must not overwrite options parsed before the subcommand.
 
     def default[T](value: T) -> T | str:
         return SUPPRESS if subcommand else value
@@ -1406,7 +1418,14 @@ def add_common_options(parser: ArgumentParser, *, subcommand: bool) -> None:
         action="append",
         default=default([]),
         metavar="NAME=VALUE",
-        help="set a target or custom variable (repeatable; saved by 'sync' until overridden)",
+        help=f"set a target or custom variable (repeatable; saved by {COMMAND_SYNC} until overridden)",
+    )
+    parser.add_argument(
+        "--unset",
+        action="append",
+        default=default([]),
+        metavar="NAME",
+        help=f"clear a saved variable override (repeatable; saved by {COMMAND_SYNC})",
     )
     parser.add_argument(
         "-j",
@@ -1429,29 +1448,32 @@ def build_parser() -> ArgumentParser:
     parser = ArgumentParser(prog=TOOL_NAME, description=__doc__)
     add_common_options(parser, subcommand=False)
 
-    commands = parser.add_subparsers(dest="command", metavar="COMMAND")
+    commands = parser.add_subparsers(dest="command", metavar="COMMAND", required=True)
 
-    sync = commands.add_parser("sync", help="install or update dependencies (default)")
+    sync = commands.add_parser(COMMAND_SYNC, help="install or update dependencies")
     add_common_options(sync, subcommand=True)
 
-    status = commands.add_parser("status", help="show installed and cached packages")
+    status = commands.add_parser(
+        COMMAND_STATUS, help="show installed and cached packages"
+    )
     add_common_options(status, subcommand=True)
 
-    revert = commands.add_parser(
-        "revert", help="remove installed packages so the next sync starts fresh"
+    remove = commands.add_parser(
+        COMMAND_REMOVE,
+        help=f"remove installed packages so the next {COMMAND_SYNC} reinstalls them",
     )
-    add_common_options(revert, subcommand=True)
-    revert.add_argument(
+    add_common_options(remove, subcommand=True)
+    remove.add_argument(
         "names",
         nargs="*",
         metavar="PACKAGE",
-        help="destination path(s) as listed by 'status'",
+        help=f"destination path(s) as listed by {COMMAND_STATUS}",
     )
-    revert.add_argument("--all", action="store_true", help="revert every package")
-    revert.add_argument(
+    remove.add_argument("--all", action="store_true", help="remove every package")
+    remove.add_argument(
         "--purge", action="store_true", help="also delete cached archives"
     )
-    revert.add_argument(
+    remove.add_argument(
         "--dry-run", action="store_true", help="show what would be removed"
     )
 
@@ -1461,10 +1483,10 @@ def build_parser() -> ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> None:
     parser = build_parser()
     args = parser.parse_args(argv, namespace=Arguments())
-    command = args.command or "sync"
+    command = args.command
 
-    if command == "revert" and bool(args.names) == args.all:
-        parser.error("revert needs either PACKAGE names or --all")
+    if command == COMMAND_REMOVE and bool(args.names) == args.all:
+        parser.error(f"{COMMAND_REMOVE} needs either PACKAGE names or --all")
 
     if args.jobs < 1 or args.download_jobs < 1:
         parser.error("--jobs and --download-jobs must be at least 1")
@@ -1479,22 +1501,21 @@ def main(argv: Sequence[str] | None = None) -> None:
         manifest_lock = FileLock(cache.lock_path(project_manifest))
 
         with manifest_lock:
-            context = build_context(args, persist_settings=command == "sync")
+            context = build_context(args, persist_settings=command == COMMAND_SYNC)
 
-            match command:
-                case "sync":
-                    status = run_sync(context, args.download_jobs, args.jobs)
-                case "status":
-                    status = run_status(context)
-                case _:
-                    status = run_revert(
-                        context,
-                        args.names,
-                        everything=args.all,
-                        purge=args.purge,
-                        dry_run=args.dry_run,
-                        jobs=args.jobs,
-                    )
+            if command == COMMAND_SYNC:
+                status = run_sync(context, args.download_jobs, args.jobs)
+            elif command == COMMAND_STATUS:
+                status = run_status(context)
+            else:
+                status = run_remove(
+                    context,
+                    args.names,
+                    everything=args.all,
+                    purge=args.purge,
+                    dry_run=args.dry_run,
+                    jobs=args.jobs,
+                )
 
         if status:
             sys.exit(status)
