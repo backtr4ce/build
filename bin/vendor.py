@@ -4,10 +4,19 @@
 #     "filelock>=4.3",
 #     "httpx>=0.28",
 #     "pydantic>=2.14",
-#     "rich>=15.0",
 # ]
 # ///
-"""Download and provision pinned dependencies from a DEPS manifest."""
+"""Download, cache and provision pinned dependencies from a DEPS manifest.
+
+Archives are kept in a cache directory (default: .cache/vendor) and are
+extracted straight into the work tree, so a deleted tree can be restored from
+the cache without touching the network.
+
+Commands:
+  sync    install or update dependencies (default)
+  status  show what is installed and cached
+  revert  remove installed dependencies (optionally their cached archives)
+"""
 
 from __future__ import annotations
 
@@ -24,21 +33,23 @@ import ast
 import hashlib
 import operator
 import os
-from argparse import ArgumentParser
-from collections.abc import Callable, Container, Iterator, Mapping
+import threading
+from argparse import SUPPRESS, ArgumentParser, Namespace
+from collections import defaultdict
+from collections.abc import Callable, Container, Iterator, Mapping, Sequence
+from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from enum import Enum
-from errno import EXDEV
 from keyword import iskeyword
-from pathlib import Path, PureWindowsPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from platform import machine
-from re import fullmatch
-from shutil import copy2, copytree, rmtree
-from stat import S_ISLNK, S_IXGRP, S_IXOTH, S_IXUSR
+from re import fullmatch, sub
+from shutil import copyfile, rmtree
+from stat import S_ISLNK, S_IWRITE, S_IXGRP, S_IXOTH, S_IXUSR
 from string import Formatter
 from tarfile import TarError, TarFile, TarInfo, data_filter
-from tempfile import NamedTemporaryFile, TemporaryDirectory, gettempdir
-from typing import Literal, Self, cast
+from tempfile import NamedTemporaryFile, TemporaryDirectory
+from typing import Literal, Protocol, Self, cast
 from zipfile import BadZipFile, ZipFile
 
 from filelock import FileLock
@@ -53,22 +64,25 @@ from pydantic import (
     ValidationError,
     field_validator,
 )
-from rich.progress import (
-    BarColumn,
-    DownloadColumn,
-    Progress,
-    TextColumn,
-    TransferSpeedColumn,
-)
+
+
+class BinarySink(Protocol):
+    def write(self, data: bytes, /) -> int: ...
+
+
+TOOL_NAME = "vendor"
+ENV_CACHE_DIR = "VENDOR_CACHE_DIR"
+DEFAULT_CACHE_DIR = Path(".cache") / TOOL_NAME
+STAGING_PREFIX = f".{TOOL_NAME}-"
 
 EXIT_FAILURE = 1
 
 CHUNK_SIZE = 1024 * 1024
 DOWNLOAD_TIMEOUT_SECONDS = 30
 DOWNLOAD_RETRIES = 3
+DEFAULT_DOWNLOAD_JOBS = 8
 SHA256_HEX_LENGTH = 64
 SHA256_HEX_DIGITS = "0123456789abcdef"
-TEMP_DIRECTORY_PREFIX = "loader-"
 
 MAX_EXTRACTED_SIZE = 16 * 1024**3  # 16 GiB
 MAX_ARCHIVE_MEMBERS = 100_000
@@ -76,7 +90,6 @@ ZIP_UNIX_SYSTEM = 3
 ZIP_UNIX_MODE_SHIFT = 16
 UNIX_EXECUTE_BITS = S_IXUSR | S_IXGRP | S_IXOTH
 
-LOCK_SUFFIX = ".lock"
 BACKUP_SUFFIX = ".old"
 
 type SettingValue = StrictBool | StrictInt | StrictStr
@@ -200,6 +213,63 @@ class DependencyEntry(BaseModel):
     condition: str | None = None
 
 
+def file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+
+    with path.open("rb") as handle:
+        while chunk := handle.read(CHUNK_SIZE):
+            digest.update(chunk)
+
+    return digest.hexdigest()
+
+
+def remove_path(path: Path) -> None:
+    """Remove a file, link or directory tree without following links."""
+
+    def make_writable(function: Callable[[str], object], name: str, _: object) -> None:
+        os.chmod(name, S_IWRITE)
+        function(name)
+
+    if path.is_junction():
+        os.rmdir(path)
+    elif path.is_symlink() or path.is_file():
+        path.unlink()
+    elif path.is_dir():
+        rmtree(path, onexc=make_writable)
+    elif path.exists():
+        path.unlink()
+
+
+@dataclass(frozen=True)
+class Cache:
+    root: Path
+
+    @property
+    def archives(self) -> Path:
+        return self.root / "archives"
+
+    @staticmethod
+    def _key(manifest: Path) -> str:
+        return hashlib.sha256(str(manifest).encode("utf-8")).hexdigest()[:16]
+
+    def state_path(self, manifest: Path) -> Path:
+        return self.root / "state" / f"{self._key(manifest)}.json"
+
+    def lock_path(self, manifest: Path) -> Path:
+        return self.root / "locks" / f"{self._key(manifest)}.lock"
+
+    def archive_path(self, remote: Remote) -> Path:
+        return self.archives / remote.archive_name()
+
+    def ensure(self) -> None:
+        for directory in (self.archives, self.root / "state", self.root / "locks"):
+            directory.mkdir(parents=True, exist_ok=True)
+
+        ignore = self.root / ".gitignore"
+        if not ignore.exists():
+            ignore.write_text("*\n", encoding="utf-8")
+
+
 @dataclass(frozen=True)
 class Remote:
     location: str
@@ -237,6 +307,9 @@ class Remote:
         ):
             raise ValueError(f"Invalid strip_prefix: {prefix!r}")
 
+        if prefix_path.parts and remote_type is Type.FILE:
+            raise ValueError("strip_prefix requires an archive type")
+
         return cls(
             location=location,
             sha256=digest,
@@ -244,94 +317,100 @@ class Remote:
             strip_prefix=prefix_path if prefix_path.parts else None,
         )
 
-    def _stream_http(
-        self,
-        client: Client,
-        downloaded: Path,
-        update_digest: Callable[[bytes], None],
-    ) -> None:
-        label = Path(URL(self.location).path).name or self.location
+    def archive_name(self) -> str:
+        """Content-addressed cache file name: the pinned digest plus a readable tail."""
+        name = Path(URL(self.location).path).name
+        readable = sub(r"[^A-Za-z0-9._-]", "_", name)[-100:].lstrip(".")
+        return f"{self.sha256}-{readable or 'download'}"
 
-        with (
-            Progress(
-                TextColumn("[bold blue]{task.description}"),
-                BarColumn(),
-                DownloadColumn(),
-                TransferSpeedColumn(),
-                transient=True,
-            ) as progress,
-            client.stream("GET", self.location) as response,
-            downloaded.open("wb") as output,
-        ):
+    def unpack(self, archive: Path, staging: Path) -> Path:
+        """Materialize the cached archive inside `staging` and return the result.
+
+        `staging` must be on the destination's volume so the result can be
+        renamed into place.
+        """
+        if self.type is Type.FILE:
+            staged = staging / "package"
+            copyfile(archive, staged)
+            return staged
+
+        extracted = staging / "extracted"
+        extracted.mkdir()
+        self.type.unarchive(archive, extracted)
+
+        if self.strip_prefix is not None:
+            return archive_subdirectory(extracted, self.strip_prefix)
+
+        return extracted
+
+
+class Fetcher:
+    """Downloads pinned archives into the cache; safe to call from many threads."""
+
+    def __init__(
+        self, cache: Cache, client: Client, log: Callable[[str], None]
+    ) -> None:
+        self._cache = cache
+        self._client = client
+        self.log = log
+        self._guard = threading.Lock()
+        self._locks: defaultdict[Path, threading.Lock] = defaultdict(threading.Lock)
+
+    def fetch(self, remote: Remote) -> Path:
+        """Return the verified cached archive for `remote`, downloading if needed."""
+        path = self._cache.archive_path(remote)
+
+        with self._guard:
+            lock = self._locks[path]
+
+        # One thread per archive; others needing the same archive wait and then hit the cache.
+        with lock:
+            if path.is_file():
+                if file_sha256(path) == remote.sha256:
+                    self.log(f"Cached {path.name}")
+                    return path
+
+                self.log(f"Discarding corrupt cached archive {path.name}")
+                path.unlink()
+
+            path.parent.mkdir(parents=True, exist_ok=True)
+            self.log(f"Downloading {remote.location}")
+
+            with NamedTemporaryFile(
+                dir=path.parent, prefix=".", suffix=".part", delete=False
+            ) as handle:
+                part = Path(handle.name)
+                try:
+                    actual = self._download(remote, handle)
+                    if actual != remote.sha256:
+                        raise ValueError(
+                            f"SHA-256 mismatch:\n"
+                            f"  URL:      {remote.location}\n"
+                            f"  Expected: {remote.sha256}\n"
+                            f"  Actual:   {actual}"
+                        )
+                except BaseException:
+                    part.unlink(missing_ok=True)
+                    raise
+
+            try:
+                part.replace(path)
+            finally:
+                part.unlink(missing_ok=True)
+
+        return path
+
+    def _download(self, remote: Remote, output: BinarySink) -> str:
+        digest = hashlib.sha256()
+
+        with self._client.stream("GET", remote.location) as response:
             response.raise_for_status()
 
-            length_header = response.headers.get("Content-Length")
-            total = (
-                int(length_header)
-                if length_header is not None and length_header.isdigit()
-                else None
-            )
-            task = progress.add_task(label, total=total)
-
             for chunk in response.iter_bytes(CHUNK_SIZE):
-                update_digest(chunk)
+                digest.update(chunk)
                 output.write(chunk)
-                progress.update(task, advance=len(chunk))
 
-    def download(
-        self,
-        destination: Path,
-        temp_dir: Path | None = None,
-        *,
-        client: Client | None = None,
-    ) -> None:
-        if self.strip_prefix is not None and self.type is Type.FILE:
-            raise ValueError("strip_prefix requires an archive type")
-
-        if self.type is not Type.FILE and destination.exists():
-            raise FileExistsError(f"Archive destination already exists: {destination}")
-
-        with TemporaryDirectory(
-            prefix=TEMP_DIRECTORY_PREFIX, dir=temp_dir
-        ) as temporary:
-            temporary_path = Path(temporary)
-            downloaded = temporary_path / "download"
-            digest = hashlib.sha256()
-
-            print(f"Downloading {self.location}", flush=True)
-
-            if client is None:
-                transport = HTTPTransport(retries=DOWNLOAD_RETRIES)
-                with Client(
-                    follow_redirects=True,
-                    timeout=DOWNLOAD_TIMEOUT_SECONDS,
-                    transport=transport,
-                ) as owned_client:
-                    self._stream_http(owned_client, downloaded, digest.update)
-            else:
-                self._stream_http(client, downloaded, digest.update)
-
-            actual = digest.hexdigest()
-
-            if actual != self.sha256:
-                raise ValueError(
-                    f"SHA-256 mismatch:\n"
-                    f"  URL:      {self.location}\n"
-                    f"  Expected: {self.sha256}\n"
-                    f"  Actual:   {actual}"
-                )
-
-            if self.type is not Type.FILE:
-                extracted = temporary_path / "extracted"
-                extracted.mkdir()
-                self.type.unarchive(downloaded, extracted)
-                downloaded = extracted
-
-                if self.strip_prefix is not None:
-                    downloaded = archive_subdirectory(extracted, self.strip_prefix)
-
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            publish(downloaded, destination, self.type is not Type.FILE)
+        return digest.hexdigest()
 
 
 @dataclass(frozen=True)
@@ -371,7 +450,11 @@ class Dependency:
         if (
             not destination.parent.resolve().is_relative_to(project)
             or destination.is_symlink()
-            or any(resolved.is_relative_to(path) for path in protected_paths)
+            # Neither inside a protected path nor a parent that would replace one.
+            or any(
+                resolved.is_relative_to(path) or path.is_relative_to(resolved)
+                for path in protected_paths
+            )
         ):
             raise ValueError(f"Unsafe destination: {relative}")
 
@@ -510,7 +593,8 @@ def enabled(source: str, values: Mapping[str, SettingValue]) -> bool:
                     f"Unsupported condition expression: {type(node).__name__}"
                 )
 
-    tree = ast.parse(source, mode="eval").body
+    parsed = ast.parse(source, mode="eval")
+    tree = parsed.body
 
     # Validate even branches skipped by boolean short-circuiting.
     allowed = (
@@ -569,33 +653,6 @@ def archive_subdirectory(extracted: Path, prefix: Path) -> Path:
                 )
 
     return directory
-
-
-def publish(source: Path, destination: Path, archive: bool) -> None:
-    try:
-        source.replace(destination)
-        return
-    except OSError as error:
-        if error.errno != EXDEV:
-            raise
-
-    if archive:
-        with TemporaryDirectory(
-            prefix=TEMP_DIRECTORY_PREFIX, dir=destination.parent
-        ) as temporary:
-            sibling = Path(temporary) / "archive"
-            copytree(source, sibling, symlinks=True)
-            sibling.replace(destination)
-    else:
-        # Atomic replacement requires the final copy to be on the destination volume.
-        with NamedTemporaryFile(dir=destination.parent, delete=False) as handle:
-            sibling = Path(handle.name)
-
-        try:
-            copy2(source, sibling)
-            sibling.replace(destination)
-        finally:
-            sibling.unlink(missing_ok=True)
 
 
 def expand_string(source: str, values: Mapping[str, SettingValue] | None) -> str:
@@ -741,7 +798,7 @@ def resolve_include(
         not candidate.parent.resolve().is_relative_to(project)
         or not resolved.is_relative_to(project)
         or candidate.is_symlink()
-        or resolved in protected_paths
+        or any(resolved.is_relative_to(path) for path in protected_paths)
         or resolved.is_dir()
     ):
         raise ValueError(f"Unsafe include path: {expanded!r}")
@@ -890,7 +947,7 @@ class InstallationState(BaseModel):
     def validate_variables(cls, value: dict[str, str]) -> dict[str, str]:
         for name in value:
             if not valid_setting_name(name) or name in HOST_SETTINGS:
-                raise ValueError(f"Invalid variable {name!r} in lock file")
+                raise ValueError(f"Invalid variable {name!r} in state file")
 
         return value
 
@@ -925,183 +982,522 @@ def write_installations(state_path: Path, state: InstallationState) -> None:
         temporary.unlink(missing_ok=True)
 
 
-def install_dependency(
-    dependency: Dependency,
-    project: Path,
-    state_path: Path,
-    protected_paths: tuple[Path, ...],
-    state: InstallationState,
-    client: Client,
-    temp_dir: Path | None,
-) -> None:
-    records = state.packages
-    destination = dependency.resolve_destination(project, protected_paths)
-    key = str(destination)
-    remote = dependency.remote
+@dataclass(frozen=True)
+class Job:
+    dependency: Dependency
+    destination: Path
+    key: str
+    identity: InstallRecord
+    backup: Path
 
-    identity = InstallRecord(
-        sha256=remote.sha256,
-        type=remote.type.value,
-        strip_prefix=remote.strip_prefix.as_posix() if remote.strip_prefix else "",
-        recovery_required=False,
-    )
+    @property
+    def label(self) -> str:
+        return str(self.destination)
 
-    previous = records.get(key)
-    backup = destination.with_name(destination.name + BACKUP_SUFFIX)
 
-    if backup.exists() or backup.is_symlink():
+class Installer:
+    """Owns the shared installation state; its methods are thread-safe."""
+
+    def __init__(
+        self,
+        project: Path,
+        state_path: Path,
+        state: InstallationState,
+        protected_paths: tuple[Path, ...],
+    ) -> None:
+        self.project = project
+        self.state_path = state_path
+        self.state = state
+        self.protected_paths = protected_paths
+        self._lock = threading.Lock()
+
+    def save(self) -> None:
+        with self._lock:
+            write_installations(self.state_path, self.state)
+
+    def prune_records(self, keep: set[str]) -> None:
+        with self._lock:
+            self.state.packages = {
+                path: record
+                for path, record in self.state.packages.items()
+                if path in keep
+            }
+            write_installations(self.state_path, self.state)
+
+    def remove_records(self, keys: Sequence[str]) -> None:
+        with self._lock:
+            for key in keys:
+                self.state.packages.pop(key, None)
+            write_installations(self.state_path, self.state)
+
+    def _set_record(self, key: str, record: InstallRecord | None) -> None:
+        with self._lock:
+            if record is None:
+                self.state.packages.pop(key, None)
+            else:
+                self.state.packages[key] = record
+
+            write_installations(self.state_path, self.state)
+
+    def job_for(self, dependency: Dependency) -> Job:
+        destination = dependency.resolve_destination(self.project, self.protected_paths)
+        remote = dependency.remote
+
+        identity = InstallRecord(
+            sha256=remote.sha256,
+            type=remote.type.value,
+            strip_prefix=remote.strip_prefix.as_posix() if remote.strip_prefix else "",
+            recovery_required=False,
+        )
+
+        return Job(
+            dependency=dependency,
+            destination=destination,
+            key=str(destination),
+            identity=identity,
+            backup=destination.with_name(destination.name + BACKUP_SUFFIX),
+        )
+
+    def is_installed(self, job: Job) -> bool:
+        remote_type = job.dependency.remote.type
+        present = (
+            job.destination.is_dir()
+            if remote_type is not Type.FILE
+            else job.destination.is_file()
+        )
+        return present and self.state.packages.get(job.key) == job.identity
+
+    def recover(self, job: Job) -> None:
+        """Resolve a leftover backup from an interrupted install (serial, pre-pool)."""
+        previous = self.state.packages.get(job.key)
+        backup = job.backup
+
+        if not (backup.exists() or backup.is_symlink()):
+            return
+
         if previous is None or backup.is_symlink():
             raise FileExistsError(f"Unrecognized installation backup: {backup}")
 
         if previous.recovery_required:
-            if destination.is_dir():
-                rmtree(destination)
-            elif destination.exists():
-                destination.unlink()
-
-            backup.replace(destination)
-        elif backup.is_dir():
-            rmtree(backup)
+            remove_path(job.destination)
+            backup.replace(job.destination)
         else:
-            backup.unlink()
+            remove_path(backup)
 
-    exists = (
-        destination.is_dir() if remote.type is not Type.FILE else destination.is_file()
-    )
+    def install(self, job: Job, archive: Path, log: Callable[[str], None]) -> None:
+        remote = job.dependency.remote
+        destination = job.destination
+        previous = self.state.packages.get(job.key)
 
-    if exists and previous == identity:
-        print(f"Already installed {destination}", flush=True)
-        return
+        destination.parent.mkdir(parents=True, exist_ok=True)
 
-    destination.parent.mkdir(parents=True, exist_ok=True)
+        # Staging lives beside the destination so the final rename never crosses volumes.
+        with TemporaryDirectory(prefix=STAGING_PREFIX, dir=destination.parent) as temp:
+            staged = remote.unpack(archive, Path(temp))
 
-    with TemporaryDirectory(
-        prefix=TEMP_DIRECTORY_PREFIX, dir=destination.parent
-    ) as temporary:
-        staged = Path(temporary) / "package"
-        remote.download(staged, temp_dir, client=client)
+            self._set_record(
+                job.key, job.identity.model_copy(update={"recovery_required": True})
+            )
 
-        records[key] = identity.model_copy(update={"recovery_required": True})
-        write_installations(state_path, state)
+            moved = False
+            try:
+                if destination.exists():
+                    destination.replace(job.backup)
+                    moved = True
 
-        moved = False
-        try:
-            if destination.exists():
-                destination.replace(backup)
-                moved = True
+                staged.replace(destination)
+            except BaseException:
+                if moved:
+                    remove_path(destination)
+                    job.backup.replace(destination)
 
-            staged.replace(destination)
-        except BaseException:
-            records[key] = identity.model_copy(update={"recovery_required": True})
+                self._set_record(job.key, previous)
+                raise
+
+            self._set_record(job.key, job.identity)
 
             if moved:
-                if destination.is_dir():
-                    rmtree(destination)
-                elif destination.exists():
-                    destination.unlink()
+                remove_path(job.backup)
 
-                backup.replace(destination)
-
-            raise
-
-        records[key] = identity
-        write_installations(state_path, state)
-
-        if moved:
-            if backup.is_dir():
-                rmtree(backup)
-            else:
-                backup.unlink()
-
-    print(f"Installed {destination}", flush=True)
+        log(f"Installed {destination}")
 
 
-def main() -> None:
-    parser = ArgumentParser(description=__doc__)
+def resolve_cache_dir(argument: Path | None, project: Path) -> Path:
+    """Precedence: --cache-dir, then $VENDOR_CACHE_DIR, then .cache/vendor."""
+    if argument is not None:
+        chosen = argument
+    elif os.environ.get(ENV_CACHE_DIR):
+        chosen = Path(os.environ[ENV_CACHE_DIR])
+    else:
+        chosen = project / DEFAULT_CACHE_DIR
+
+    return chosen.expanduser().resolve()
+
+
+class Arguments(Namespace):
+    manifest: Path
+    cache_dir: Path | None
+    set: list[str]
+    jobs: int
+    download_jobs: int
+    command: str | None
+    names: list[str]
+    all: bool
+    purge: bool
+    dry_run: bool
+
+
+@dataclass(frozen=True)
+class Context:
+    project: Path
+    manifest: Path
+    cache: Cache
+    installer: Installer
+    selected: list[Dependency]
+    settings: dict[str, str]
+
+
+def build_context(args: Arguments, *, persist_settings: bool) -> Context:
+    project = Path.cwd().resolve()
+    manifest = args.manifest.resolve()
+    root_manifest = parse_manifest(manifest)
+
+    cache = Cache(resolve_cache_dir(args.cache_dir, project))
+    cache.ensure()
+
+    protected_paths = (cache.root,)
+    state_path = cache.state_path(manifest)
+    state = read_installations(state_path)
+    settings = dict(state.variables)
+
+    # Validate CLI syntax before merging it with saved assignments.
+    variables(args.set, root_manifest.vars)
+
+    for setting in args.set:
+        name, _, raw = setting.partition("=")
+        settings[name] = raw
+
+    packages = collect_packages(
+        manifest,
+        project,
+        [f"{name}={raw}" for name, raw in settings.items()],
+        protected_paths,
+        root_manifest=root_manifest,
+    )
+    selected = select_dependencies(packages, project, protected_paths)
+
+    installer = Installer(project, state_path, state, protected_paths)
+
+    if persist_settings:
+        state.variables = settings
+        installer.save()
+
+    return Context(project, manifest, cache, installer, selected, settings)
+
+
+def run_sync(context: Context, download_jobs: int, extract_jobs: int) -> int:
+    installer = context.installer
+    pending: list[Job] = []
+    failures: list[tuple[str, BaseException]] = []
+
+    for dependency in context.selected:
+        job = installer.job_for(dependency)
+        installer.recover(job)
+
+        if installer.is_installed(job):
+            print(f"Already installed {job.destination}", flush=True)
+        else:
+            pending.append(job)
+
+    if pending:
+        transport = HTTPTransport(retries=DOWNLOAD_RETRIES)
+        log_lock = threading.Lock()
+
+        def log(message: str) -> None:
+            with log_lock:
+                print(message, flush=True)
+
+        with (
+            Client(
+                follow_redirects=True,
+                timeout=DOWNLOAD_TIMEOUT_SECONDS,
+                transport=transport,
+            ) as client,
+            ThreadPoolExecutor(download_jobs, "download") as downloads,
+            ThreadPoolExecutor(extract_jobs, "extract") as extractions,
+        ):
+            fetcher = Fetcher(context.cache, client, log)
+
+            try:
+                fetching: dict[Future[Path], Job] = {
+                    downloads.submit(fetcher.fetch, job.dependency.remote): job
+                    for job in pending
+                }
+                installing: dict[Future[None], Job] = {}
+
+                # Extraction of one package overlaps downloads of the others.
+                for future in as_completed(fetching):
+                    job = fetching[future]
+
+                    try:
+                        archive = future.result()
+                    except Exception as error:  # noqa: BLE001 - report each failed worker and continue
+                        failures.append((job.label, error))
+                        continue
+
+                    installing[
+                        extractions.submit(installer.install, job, archive, log)
+                    ] = job
+
+                for future in as_completed(installing):
+                    try:
+                        future.result()
+                    except Exception as error:  # noqa: BLE001 - report each failed worker and continue
+                        failures.append((installing[future].label, error))
+            except BaseException:
+                downloads.shutdown(wait=False, cancel_futures=True)
+                extractions.shutdown(wait=False, cancel_futures=True)
+                raise
+
+    keep = {
+        str(dependency.resolve_destination(context.project, installer.protected_paths))
+        for dependency in context.selected
+    }
+    installer.prune_records(keep)
+
+    for label, error in failures:
+        print(f"{TOOL_NAME}: error: {label}: {error}", file=sys.stderr)
+
+    return EXIT_FAILURE if failures else 0
+
+
+def run_status(context: Context) -> int:
+    installer = context.installer
+
+    for dependency in context.selected:
+        job = installer.job_for(dependency)
+        record = installer.state.packages.get(job.key)
+        remote_type = dependency.remote.type
+        present = (
+            job.destination.is_file()
+            if remote_type is Type.FILE
+            else job.destination.is_dir()
+        )
+
+        if record is not None and record.recovery_required:
+            condition = "interrupted"
+        elif not present:
+            condition = "missing"
+        elif record == job.identity:
+            condition = "installed"
+        else:
+            condition = "outdated"
+
+        cached = (
+            "cached"
+            if context.cache.archive_path(dependency.remote).is_file()
+            else "not cached"
+        )
+        relative = job.destination.relative_to(context.project).as_posix()
+        print(f"{relative}: {condition}, {cached}")
+
+    return 0
+
+
+def run_revert(
+    context: Context,
+    names: Sequence[str],
+    *,
+    everything: bool,
+    purge: bool,
+    dry_run: bool,
+    jobs: int,
+) -> int:
+    installer = context.installer
+    by_name: dict[str, Job] = {}
+
+    for dependency in context.selected:
+        job = installer.job_for(dependency)
+        by_name[job.destination.relative_to(context.project).as_posix()] = job
+
+    if everything:
+        targets = dict(by_name)
+    else:
+        targets = {}
+        for raw in names:
+            name = PurePosixPath(raw.replace("\\", "/")).as_posix()
+
+            if name not in by_name:
+                known = ", ".join(sorted(by_name)) or "(none)"
+                raise ValueError(f"Unknown package {raw!r}; known packages: {known}")
+
+            targets[name] = by_name[name]
+
+    remaining_archives = {
+        context.cache.archive_path(job.dependency.remote)
+        for name, job in by_name.items()
+        if name not in targets
+    }
+
+    def remove(item: tuple[str, Job]) -> str:
+        name, job = item
+        records = installer.state.packages
+
+        if job.key in records:
+            remove_path(job.backup)
+
+        remove_path(job.destination)
+        return name
+
+    verb = "Would remove" if dry_run else "Removed"
+
+    if dry_run:
+        for name in targets:
+            print(f"{verb} {name}")
+    else:
+        with ThreadPoolExecutor(jobs, "revert") as pool:
+            for name in pool.map(remove, targets.items()):
+                print(f"{verb} {name}", flush=True)
+
+        installer.remove_records([job.key for job in targets.values()])
+
+    if purge:
+        for archive in sorted(
+            {
+                context.cache.archive_path(job.dependency.remote)
+                for job in targets.values()
+            }
+        ):
+            if archive in remaining_archives:
+                continue
+
+            if archive.exists():
+                if not dry_run:
+                    archive.unlink()
+
+                print(f"{verb} cached archive {archive.name}", flush=True)
+
+    return 0
+
+
+def add_common_options(parser: ArgumentParser, *, subcommand: bool) -> None:
+    """Options shared by every command; subcommands must not clobber parsed defaults."""
+
+    def default[T](value: T) -> T | str:
+        return SUPPRESS if subcommand else value
+
+    cpus = os.process_cpu_count() or 1
+
     parser.add_argument(
-        "manifest",
-        nargs="?",
+        "-m",
+        "--manifest",
         type=Path,
-        default=Path("DEPS"),
-        help="Dependency manifest file (default: DEPS)",
+        default=default(Path("DEPS")),
+        help="dependency manifest file (default: DEPS)",
     )
     parser.add_argument(
-        "--temp-dir",
+        "--cache-dir",
         type=Path,
-        help="Existing directory for temporary downloads and extraction",
+        default=default(None),
+        help=f"archive cache and state directory (default: ${ENV_CACHE_DIR} or {DEFAULT_CACHE_DIR})",
     )
     parser.add_argument(
         "--set",
         action="append",
-        default=[],
+        default=default([]),
         metavar="NAME=VALUE",
-        help="Set a target or custom variable (repeatable; saved in the lock file until overridden)",
+        help="set a target or custom variable (repeatable; saved by 'sync' until overridden)",
+    )
+    parser.add_argument(
+        "-j",
+        "--jobs",
+        type=int,
+        default=default(min(8, cpus)),
+        metavar="N",
+        help="parallel extraction/removal workers (default: min(8, CPUs))",
+    )
+    parser.add_argument(
+        "--download-jobs",
+        type=int,
+        default=default(DEFAULT_DOWNLOAD_JOBS),
+        metavar="N",
+        help=f"parallel downloads (default: {DEFAULT_DOWNLOAD_JOBS})",
     )
 
-    args = parser.parse_args()
+
+def build_parser() -> ArgumentParser:
+    parser = ArgumentParser(prog=TOOL_NAME, description=__doc__)
+    add_common_options(parser, subcommand=False)
+
+    commands = parser.add_subparsers(dest="command", metavar="COMMAND")
+
+    sync = commands.add_parser("sync", help="install or update dependencies (default)")
+    add_common_options(sync, subcommand=True)
+
+    status = commands.add_parser("status", help="show installed and cached packages")
+    add_common_options(status, subcommand=True)
+
+    revert = commands.add_parser(
+        "revert", help="remove installed packages so the next sync starts fresh"
+    )
+    add_common_options(revert, subcommand=True)
+    revert.add_argument(
+        "names",
+        nargs="*",
+        metavar="PACKAGE",
+        help="destination path(s) as listed by 'status'",
+    )
+    revert.add_argument("--all", action="store_true", help="revert every package")
+    revert.add_argument(
+        "--purge", action="store_true", help="also delete cached archives"
+    )
+    revert.add_argument(
+        "--dry-run", action="store_true", help="show what would be removed"
+    )
+
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> None:
+    parser = build_parser()
+    args = parser.parse_args(argv, namespace=Arguments())
+    command = args.command or "sync"
+
+    if command == "revert" and bool(args.names) == args.all:
+        parser.error("revert needs either PACKAGE names or --all")
+
+    if args.jobs < 1 or args.download_jobs < 1:
+        parser.error("--jobs and --download-jobs must be at least 1")
 
     try:
-        project = Path.cwd().resolve()
-        manifest = args.manifest.resolve()
-        root_manifest = parse_manifest(manifest)
+        manifest_lock: FileLock | None = None
+        project_manifest = args.manifest.resolve()
+        parse_manifest(project_manifest)  # fail fast before touching the cache
 
-        state_path = manifest.with_name(manifest.name + LOCK_SUFFIX).resolve()
-        state_key = hashlib.sha256(str(state_path).encode("utf-8")).hexdigest()
-        guard_path = (
-            Path(gettempdir()) / f"{TEMP_DIRECTORY_PREFIX}{state_key}{LOCK_SUFFIX}"
-        )
-        protected_paths = (state_path,)
+        cache = Cache(resolve_cache_dir(args.cache_dir, Path.cwd().resolve()))
+        cache.ensure()
+        manifest_lock = FileLock(cache.lock_path(project_manifest))
 
-        with FileLock(guard_path):
-            state = read_installations(state_path)
-            settings = dict(state.variables)
+        with manifest_lock:
+            context = build_context(args, persist_settings=command == "sync")
 
-            # Validate CLI syntax before merging it with saved assignments.
-            variables(args.set, root_manifest.vars)
-
-            for setting in args.set:
-                name, _, raw = setting.partition("=")
-                settings[name] = raw
-
-            packages = collect_packages(
-                manifest,
-                project,
-                [f"{name}={raw}" for name, raw in settings.items()],
-                protected_paths,
-                root_manifest=root_manifest,
-            )
-            selected = select_dependencies(packages, project, protected_paths)
-
-            state.variables = settings
-            write_installations(state_path, state)
-
-            transport = HTTPTransport(retries=DOWNLOAD_RETRIES)
-            with Client(
-                follow_redirects=True,
-                timeout=DOWNLOAD_TIMEOUT_SECONDS,
-                transport=transport,
-            ) as client:
-                for dependency in selected:
-                    install_dependency(
-                        dependency,
-                        project,
-                        state_path,
-                        protected_paths,
-                        state,
-                        client,
-                        args.temp_dir,
+            match command:
+                case "sync":
+                    status = run_sync(context, args.download_jobs, args.jobs)
+                case "status":
+                    status = run_status(context)
+                case _:
+                    status = run_revert(
+                        context,
+                        args.names,
+                        everything=args.all,
+                        purge=args.purge,
+                        dry_run=args.dry_run,
+                        jobs=args.jobs,
                     )
 
-            destinations = {
-                str(dependency.resolve_destination(project, protected_paths))
-                for dependency in selected
-            }
-            state.packages = {
-                path: record
-                for path, record in state.packages.items()
-                if path in destinations
-            }
-            write_installations(state_path, state)
+        if status:
+            sys.exit(status)
 
     except (
         OSError,
@@ -1117,7 +1513,7 @@ def main() -> None:
         HTTPError,
         ValidationError,
     ) as error:
-        parser.exit(EXIT_FAILURE, f"loader: error: {error}\n")
+        parser.exit(EXIT_FAILURE, f"{TOOL_NAME}: error: {error}\n")
 
 
 if __name__ == "__main__":
