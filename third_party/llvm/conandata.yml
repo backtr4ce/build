@@ -1,0 +1,5 @@
+assets:
+  Linux:
+    x86_64:
+      name: LLVM-23.1.6-Linux-X64.tar.zst
+      sha256: 59e14234f145927f982b50627e8bafaf2fca50151b7d973d6a0b40796ddcfe9a
