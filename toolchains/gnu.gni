@@ -1,13 +1,6 @@
 import("//build/toolchains/binaries.gni")
 import("//build/toolchains/rust.gni")
 
-declare_args() {
-  clang_bin = "clang${host_exe_extension}"
-  clangxx_bin = "clang++${host_exe_extension}"
-
-  llvm_ar_bin = "llvm-ar${host_exe_extension}"
-}
-
 # Defines a GNU-style C, C++ and Rust toolchain.
 #
 # cc: C compiler command.
@@ -242,15 +235,23 @@ template("gnu_toolchain") {
   }
 }
 
-# Defines a Clang toolchain for a target triple.
+# Defines a LLVM toolchain for a target triple.
 #
 # target: Compiler target triple.
 # sysroot: (optional) C and C++ sysroot path. Default: compiler's sysroot.
 # rust_sysroot: (optional) Rust sysroot path. Default: compiler's sysroot.
 # dyn_output_extension: (optional) Shared library extension. Default: ".so".
 # toolchain_args: (optional) Build argument overrides for this toolchain.
-template("clang_toolchain") {
-  assert(defined(invoker.target), "clang_toolchain({target_name}) must specify a target")
+template("llvm_toolchain") {
+  assert(defined(invoker.target), "llvm_toolchain({target_name}) must specify a target")
+
+  _llvm_bin_label = "//third_party/llvm-tools/bin"
+  _llvm_bin_path = rebase_path(_llvm_bin_path, root_build_dir)
+
+  _cc = "${_llvm_bin_path}/clang"
+  _cxx = "${_llvm_bin_path}/clang++"
+  _ar = "${_llvm_bin_path}/llvm-ar"
+  _ld = "${_llvm_bin_path}/ld.lld"
 
   _dyn_output_extension = ".so"
   if (defined(invoker.dyn_output_extension)) {
@@ -265,15 +266,15 @@ template("clang_toolchain") {
   }
 
   _cflags = string_join(" ", _init_flags)
-  _ldflags = string_join(" ", _init_flags + [ "-fuse-ld=lld" ])
-  _rustflags = "--target=${invoker.target} -Clinker=${clangxx_bin}"
+  _ldflags = string_join(" ", _init_flags + [ "--ld-path=${_ld}" ])
+  _rustflags = "--target=${invoker.target} -Clinker=${_cxx}"
 
   gnu_toolchain(target_name) {
     forward_variables_from(invoker, [ "toolchain_args", "rust_sysroot", "deps" ])
 
-    cc = "\"${clang_bin}\""
-    cxx = "\"${clangxx_bin}\""
-    ar = "\"${llvm_ar_bin}\""
+    cc = "\"${_cc}\""
+    cxx = "\"${_cxx}\""
+    ar = "\"${_ar}\""
     rustc = "\"${rustc_bin}\""
 
     asmflags_init = _cflags
