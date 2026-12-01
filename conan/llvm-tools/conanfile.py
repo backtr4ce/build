@@ -43,14 +43,22 @@ class LlvmTools(ConanFile):
 
     def build(self) -> None:
         settings = cast(Settings, self.settings)
-        asset = self._get_asset()
 
-        asset = Asset.select(self.name, self, str(settings.os), str(settings.arch))  # noqa: F821  # pyright: ignore[reportUndefinedVariable]
+        Asset = self._get_asset()
+        asset = Asset.select(self.name, self, str(settings.os), str(settings.arch))
 
         if self._marker_exists() and self._marker_matches(asset.sha256):
             self.output.info("LLVM tools are already installed")
             return
 
         rmdir(self, str(BUILD_DIR))
-        self._download(asset.name, asset.sha256)
+
+        get(
+            self,
+            url=f"{DISTRIBUTION}/{asset.name}",
+            sha256=asset.sha256,
+            destination=str(BUILD_DIR),
+            keep_permissions=True,
+        )
+
         self._save_marker(asset.sha256)

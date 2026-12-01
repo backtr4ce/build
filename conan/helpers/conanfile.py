@@ -6,7 +6,7 @@ class BuildHelpers(ConanFile):
     version = "0.0.0"
 
     package_type = "python-require"
-    exports = "assets.py"
+    exports = "asset.py"
     package_id_python_mode = "full_mode"
 
     virtualbuildenv = False
