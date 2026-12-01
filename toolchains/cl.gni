@@ -2,14 +2,8 @@ import("//build/toolchains/binaries.gni")
 import("//build/toolchains/rust.gni")
 
 declare_args() {
-  clang_cl_bin = "clang-cl${host_exe_extension}"
-  rc_bin = "rc${host_exe_extension}"
-
   ml_bin = "ml${host_exe_extension}"
   ml64_bin = "ml64${host_exe_extension}"
-
-  lib_bin = "lib${host_exe_extension}"
-  link_bin = "link${host_exe_extension}"
 }
 
 # Defines an MSVC-style C, C++ and Rust toolchain.
@@ -118,8 +112,8 @@ template("cl_toolchain") {
     }
 
     tool("rc") {
-      command = "\"${_rc}\" /nologo @${rspfile} /fo{{output}} {{source}}"
-      rspfile_content = "{{defines}} {{include_dirs}}"
+      command = "\"${_rc}\" /nologo {{defines}} {{include_dirs}} /fo{{output}} {{source}}"
+      rspfile = ""
 
       description = "RC {{output}}"
       outputs = [ "${_object_directory}/{{source_name_part}}.res" ]
@@ -261,13 +255,21 @@ template("cl_toolchain") {
   }
 }
 
-# Defines a Clang toolchain using the MSVC toolchain binaries.
+# Defines a Clang toolchain using LLVM binaries and the MSVC assembler.
 #
 # machine: Target machine, "X64" or "X86".
 # rust_sysroot: (optional) Rust sysroot path. Default: compiler's sysroot.
 # toolchain_args: (optional) Build argument overrides for this toolchain.
 template("clang_cl_toolchain") {
   assert(defined(invoker.machine), "clang_cl_toolchain({target_name}) must specify a machine")
+
+  _llvm_bin_label = "//third_party/llvm-tools/bin"
+  _llvm_bin_path = rebase_path(_llvm_bin_label, root_build_dir)
+
+  _cl = "${_llvm_bin_path}/clang-cl.exe"
+  _rc = "${_llvm_bin_path}/llvm-rc.exe"
+  _ar = "${_llvm_bin_path}/llvm-lib.exe"
+  _ld = "${_llvm_bin_path}/lld-link.exe"
 
   _target = ""
   _ml = ""
@@ -286,17 +288,17 @@ template("clang_cl_toolchain") {
 
   _cflags = "--target=${_target}"
   _ldflags = "/MACHINE:${invoker.machine}"
-  _rustflags = "--target=${_target} -Clinker=${link_bin}"
+  _rustflags = "--target=${_target} -Clinker=${_ld}"
 
   cl_toolchain(target_name) {
     forward_variables_from(invoker, [ "toolchain_args", "rust_sysroot", "deps" ])
 
-    cl = clang_cl_bin
-    rc = rc_bin
+    cl = _cl
+    rc = _rc
     ml = _ml
 
-    ar = lib_bin
-    ld = link_bin
+    ar = _ar
+    ld = _ld
     rustc = rustc_bin
 
     asmflags_init = _asmflags_init
