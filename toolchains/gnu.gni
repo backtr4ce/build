@@ -246,7 +246,7 @@ template("llvm_toolchain") {
   assert(defined(invoker.target), "llvm_toolchain({target_name}) must specify a target")
 
   _llvm_bin_label = "//third_party/llvm-tools/bin"
-  _llvm_bin_path = rebase_path(_llvm_bin_path, root_build_dir)
+  _llvm_bin_path = rebase_path(_llvm_bin_label, root_build_dir)
 
   _cc = "${_llvm_bin_path}/clang"
   _cxx = "${_llvm_bin_path}/clang++"

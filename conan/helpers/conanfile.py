@@ -1,3 +1,5 @@
+from asset import Asset  # noqa: F401
+
 from conan import ConanFile
 
 
