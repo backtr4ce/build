@@ -14,7 +14,7 @@ ASTRAL_VERSION = "20261124"
 DISTRIBUTION = f"https://github.com/astral-sh/python-build-standalone/releases/download/{ASTRAL_VERSION}"
 
 
-class LlvmTools(ConanFile):
+class Python(ConanFile):
     name = "python"
     version = ASTRAL_VERSION
     settings = "os", "arch"
