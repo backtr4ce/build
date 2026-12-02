@@ -9,7 +9,7 @@ BUILD_DIR = Path("source")
 MARKER = BUILD_DIR / ".sha256"
 
 LLVM_VERSION = "23.1.6"
-LLVM_SHA256 = "66b37a51976c46ad86f49a2304c4dfd64be971f858846dfffaa8a32632474bb8"
+LLVM_SHA256 = "d3b86ab29cfb4445a6652e5c2642ccc75e04e38084dde3701d323320f35a31da"
 DISTRIBUTION = (
     f"https://github.com/llvm/llvm-project/releases/download/llvmorg-{LLVM_VERSION}"
 )
