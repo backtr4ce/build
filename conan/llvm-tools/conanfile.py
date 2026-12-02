@@ -18,7 +18,7 @@ DISTRIBUTION = f"https://github.com/hermeticbuild/hermetic-llvm/releases/downloa
 class LlvmTools(ConanFile):
     name = "llvm-tools"
     version = LLVM_VERSION
-    settings = "os", "arch"
+    settings = ("os", "arch")
 
     virtualbuildenv = False
     virtualrunenv = False

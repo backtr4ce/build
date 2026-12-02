@@ -18,7 +18,7 @@ DISTRIBUTION = f"https://github.com/astral-sh/python-build-standalone/releases/d
 class Python(ConanFile):
     name = "python"
     version = ASTRAL_VERSION
-    settings = "os", "arch"
+    settings = ("os", "arch")
 
     virtualbuildenv = False
     virtualrunenv = False

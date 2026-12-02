@@ -1,8 +1,5 @@
 from pathlib import Path
-from typing import Any, cast
 
-from conan.internal.graph.python_requires import PyRequires
-from conan.internal.model.settings import Settings
 from conan.tools.files import get, rmdir, save
 
 from conan import ConanFile
@@ -11,15 +8,15 @@ HELPERS = "build_helpers"
 BUILD_DIR = Path("source")
 MARKER = BUILD_DIR / ".sha256"
 
-LLVM_COMMIT = "992a406ada11641900ef69e0de6dcc8cb20ec52b"
-LLVM_COMMIT_SHA256 = "5af263f810cac2b2d8e9c2105ad234c7d3ddd1b52cd2eb5292818681239acf88"
-DISTRIBUTION = "https://github.com/llvm/llvm-project/archive"
+LLVM_VERSION = "23.1.6"
+LLVM_SHA256 = "66b37a51976c46ad86f49a2304c4dfd64be971f858846dfffaa8a32632474bb8"
+DISTRIBUTION = "https://github.com/llvm/llvm-project/archive/refs/tags"
 
 
 class LlvmProject(ConanFile):
     name = "llvm-project"
-    version = LLVM_COMMIT
-    settings = "os", "arch"
+    version = LLVM_VERSION
+    settings = ("os", "arch")
 
     virtualbuildenv = False
     virtualrunenv = False
@@ -30,7 +27,7 @@ class LlvmProject(ConanFile):
         return MARKER.is_file() and MARKER.read_text("utf8") == sha256
 
     def source(self) -> None:
-        if self._marker_matches(LLVM_COMMIT_SHA256):
+        if self._marker_matches(LLVM_SHA256):
             self.output.info("LLVM project is already downloaded")
             return
 
@@ -38,10 +35,10 @@ class LlvmProject(ConanFile):
 
         get(
             self,
-            url=f"{DISTRIBUTION}/LLVM_COMMIT.tar.gz",
-            sha256=LLVM_COMMIT_SHA256,
+            url=f"{DISTRIBUTION}/llvmorg-{LLVM_VERSION}.tar.gz",
+            sha256=LLVM_SHA256,
             destination=str(BUILD_DIR),
             strip_root=True,
         )
 
-        save(self, str(MARKER), LLVM_COMMIT_SHA256)
+        save(self, str(MARKER), LLVM_SHA256)
