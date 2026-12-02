@@ -10,7 +10,9 @@ MARKER = BUILD_DIR / ".sha256"
 
 LLVM_VERSION = "23.1.6"
 LLVM_SHA256 = "66b37a51976c46ad86f49a2304c4dfd64be971f858846dfffaa8a32632474bb8"
-DISTRIBUTION = "https://github.com/llvm/llvm-project/archive/refs/tags"
+DISTRIBUTION = (
+    f"https://github.com/llvm/llvm-project/releases/download/llvmorg-{LLVM_VERSION}"
+)
 
 
 class LlvmProject(ConanFile):
@@ -35,7 +37,7 @@ class LlvmProject(ConanFile):
 
         get(
             self,
-            url=f"{DISTRIBUTION}/llvmorg-{LLVM_VERSION}.tar.gz",
+            url=f"{DISTRIBUTION}/llvm-project-{LLVM_VERSION}.src.tar.xz",
             sha256=LLVM_SHA256,
             destination=str(BUILD_DIR),
             strip_root=True,
