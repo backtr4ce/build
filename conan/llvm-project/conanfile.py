@@ -12,8 +12,8 @@ BUILD_DIR = Path("source")
 MARKER = BUILD_DIR / ".sha256"
 
 LLVM_COMMIT = "992a406ada11641900ef69e0de6dcc8cb20ec52b"
-LLVM_COMMIT_SHA256 = "f0c7e1d8a2b9f3e5c4d6e7f8a9b0c1d2e3f4g5h6i7j8k9l0m1n2o3p4q5r6s7t8u"
-DISTRIBUTION = "https://github.com/llvm/llvm-project.git"
+LLVM_COMMIT_SHA256 = "5af263f810cac2b2d8e9c2105ad234c7d3ddd1b52cd2eb5292818681239acf88"
+DISTRIBUTION = "https://github.com/llvm/llvm-project/archive"
 
 
 class LlvmProject(ConanFile):
@@ -38,9 +38,10 @@ class LlvmProject(ConanFile):
 
         get(
             self,
-            url=DISTRIBUTION,
+            url=f"{DISTRIBUTION}/LLVM_COMMIT.tar.gz",
             sha256=LLVM_COMMIT_SHA256,
             destination=str(BUILD_DIR),
+            strip_root=True,
         )
 
         save(self, str(MARKER), LLVM_COMMIT_SHA256)
