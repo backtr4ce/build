@@ -9,6 +9,7 @@ from conan import ConanFile
 
 HELPERS = "build_helpers"
 BUILD_DIR = Path("built")
+MARKER = BUILD_DIR / ".sha256"
 
 LLVM_VERSION = "23.1.6-1"
 DISTRIBUTION = f"https://github.com/hermeticbuild/hermetic-llvm/releases/download/llvm-{LLVM_VERSION}"
@@ -23,10 +24,9 @@ class LlvmTools(ConanFile):
     virtualrunenv = False
 
     python_requires = f"{HELPERS}/0.0.0"
-    marker = BUILD_DIR / ".sha256"
 
     def _marker_matches(self, sha256: str) -> bool:
-        return self.marker.is_file() and self.marker.read_text("utf8") == sha256
+        return MARKER.is_file() and MARKER.read_text("utf8") == sha256
 
     # Asset is not available here so we can't type the return value
     def _get_asset(self) -> Any:
@@ -53,4 +53,4 @@ class LlvmTools(ConanFile):
             keep_permissions=True,
         )
 
-        save(self, str(self.marker), asset.sha256)
+        save(self, str(MARKER), asset.sha256)
