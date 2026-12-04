@@ -1,0 +1,5 @@
+llvm-tools:
+  x86_64:
+    linux:
+      name: llvm-toolchain-minimal-23.1.6-linux-amd64-musl.tar.zst
+      sha256: 1dfa1922784873d84cd75989b97da472f6db0d164b60acddc42d96eb8fb2bef0

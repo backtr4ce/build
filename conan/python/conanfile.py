@@ -1,17 +1,16 @@
 from pathlib import Path
 from typing import Any, cast
 
+from conan import ConanFile
 from conan.internal.graph.python_requires import PyRequires
 from conan.internal.model.settings import Settings
 from conan.tools.files import get, rmdir, save
-
-from conan import ConanFile
 
 HELPERS = "build_helpers"
 BUILD_DIR = Path("built")
 MARKER = BUILD_DIR / ".sha256"
 
-ASTRAL_VERSION = "20261124"
+ASTRAL_VERSION = "20261201"
 DISTRIBUTION = f"https://github.com/astral-sh/python-build-standalone/releases/download/{ASTRAL_VERSION}"
 
 

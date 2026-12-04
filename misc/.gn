@@ -1,6 +1,6 @@
 buildconfig = "//build/config/BUILDCONFIG.gn"
 
-_python_install_path = "third_party/python/built/python/install"
+_python_install_path = "../third_party/python/built/python/install"
 
 if (host_os == "win") {
   script_executable = "${_python_install_path}/python.exe"

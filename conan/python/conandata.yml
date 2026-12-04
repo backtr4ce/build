@@ -1,0 +1,5 @@
+python:
+  x86_64:
+    linux:
+      name: cpython-3.15.2+20261201-x86_64-unknown-linux-gnu-freethreaded+pgo+lto-full.tar.zst
+      sha256: a4251759dc0ab79a4133de71572d343f23760eb1b8aea763876641e8067ff630
