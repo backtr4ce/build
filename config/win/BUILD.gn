@@ -75,12 +75,10 @@ config("with_defines") {
 }
 
 config("with_exception") {
-  # Enable C++ exception handling; assume extern "C" functions do not throw.
   cflags_cc = [ "/EHsc" ]
 }
 
 config("without_exception") {
-  # Disable both exception-handling options enabled by /EHsc.
   cflags_cc = [ "/EHs-c-" ]
   defines = [ "_HAS_EXCEPTIONS=0" ]
 }

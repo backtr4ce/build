@@ -48,6 +48,7 @@ config("with_standard") {
 }
 
 config("with_determinism") {
+  asmflags = [ "-Wno-builtin-macro-redefined" ]
   cflags = [
     "-Wno-builtin-macro-redefined",
     "-ffile-compilation-dir=.",
@@ -59,7 +60,7 @@ config("with_defines") {
 }
 
 config("with_exception") {
-  cflags_cc = [ "-fexceptions" ]
+  cflags = [ "-fexceptions" ]
 }
 
 config("without_exception") {

@@ -266,10 +266,10 @@ template("clang_cl_toolchain") {
   _llvm_bin_label = "//third_party/llvm-tools/built/bin"
   _llvm_bin_path = rebase_path(_llvm_bin_label, root_build_dir)
 
-  _cl = "${_llvm_bin_path}/clang-cl.exe"
-  _rc = "${_llvm_bin_path}/llvm-rc.exe"
-  _ar = "${_llvm_bin_path}/llvm-lib.exe"
-  _ld = "${_llvm_bin_path}/lld-link.exe"
+  _cl = "${_llvm_bin_path}/clang-cl${host_exe_extension}"
+  _rc = "${_llvm_bin_path}/llvm-rc${host_exe_extension}"
+  _ar = "${_llvm_bin_path}/llvm-lib${host_exe_extension}"
+  _ld = "${_llvm_bin_path}/lld-link${host_exe_extension}"
 
   _target = ""
   _ml = ""

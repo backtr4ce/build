@@ -4,14 +4,11 @@ from typing import Any, cast
 from conan import ConanFile
 from conan.internal.graph.python_requires import PyRequires
 from conan.internal.model.settings import Settings
-from conan.tools.files import get, rmdir, save
 
 HELPERS = "build_helpers"
 BUILD_DIR = Path("built")
-MARKER = BUILD_DIR / ".sha256"
 
 LLVM_VERSION = "23.1.6-1"
-DISTRIBUTION = f"https://github.com/hermeticbuild/hermetic-llvm/releases/download/llvm-{LLVM_VERSION}"
 
 
 class LlvmTools(ConanFile):
@@ -24,13 +21,19 @@ class LlvmTools(ConanFile):
 
     python_requires = f"{HELPERS}/0.0.0"
 
-    def _marker_matches(self, sha256: str) -> bool:
-        return MARKER.is_file() and MARKER.read_text("utf8") == sha256
-
-    # Asset is not available here so we can't type the return value
     def _get_asset(self) -> Any:
         helpers = cast(PyRequires, self.python_requires)
         return helpers[HELPERS].module.Asset
+
+    def _get_binary(self) -> Any:
+        helpers = cast(PyRequires, self.python_requires)
+        return helpers[HELPERS].module.Binary
+
+    def _get_distribution_url(self) -> str:
+        helpers = cast(PyRequires, self.python_requires)
+
+        fn = helpers[HELPERS].module.github_release_url
+        return fn("hermeticbuild", "hermetic-llvm", f"llvm-{LLVM_VERSION}")
 
     def build(self) -> None:
         settings = cast(Settings, self.settings)
@@ -38,18 +41,8 @@ class LlvmTools(ConanFile):
         Asset = self._get_asset()
         asset = Asset.select(self.name, self, str(settings.os), str(settings.arch))
 
-        if self._marker_matches(asset.sha256):
-            self.output.info("LLVM tools are already installed")
-            return
-
-        rmdir(self, str(BUILD_DIR))
-
-        get(
-            self,
-            url=f"{DISTRIBUTION}/{asset.name}",
+        Binary = self._get_binary()
+        Binary(
+            url=f"{self._get_distribution_url()}/{asset.name}",
             sha256=asset.sha256,
-            destination=str(BUILD_DIR),
-            keep_permissions=True,
-        )
-
-        save(self, str(MARKER), asset.sha256)
+        ).build(self, BUILD_DIR)

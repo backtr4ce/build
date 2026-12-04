@@ -1,8 +1,7 @@
 from dataclasses import dataclass
 
-from conan.errors import ConanException
-
 from conan import ConanFile
+from conan.errors import ConanException
 
 
 @dataclass(frozen=True)
