@@ -238,6 +238,7 @@ template("gnu_toolchain") {
 # Defines a LLVM toolchain for a target triple.
 #
 # target: Compiler target triple.
+# llvm_bin_dir: (optional) LLVM binary directory. Default: PATH.
 # sysroot: (optional) C and C++ sysroot path. Default: compiler's sysroot.
 # rust_sysroot: (optional) Rust sysroot path. Default: compiler's sysroot.
 # dyn_output_extension: (optional) Shared library extension. Default: ".so".
@@ -245,13 +246,19 @@ template("gnu_toolchain") {
 template("llvm_toolchain") {
   assert(defined(invoker.target), "llvm_toolchain({target_name}) must specify a target")
 
-  _llvm_bin_label = "//third_party/llvm-tools/built/bin"
-  _llvm_bin_path = rebase_path(_llvm_bin_label, root_build_dir)
+  _cc = "clang${host_exe_extension}"
+  _cxx = "clang++${host_exe_extension}"
+  _ar = "llvm-ar${host_exe_extension}"
+  _ld = "ld.lld${host_exe_extension}"
 
-  _cc = "${_llvm_bin_path}/clang"
-  _cxx = "${_llvm_bin_path}/clang++"
-  _ar = "${_llvm_bin_path}/llvm-ar"
-  _ld = "${_llvm_bin_path}/ld.lld"
+  if (defined(invoker.llvm_bin_dir)) {
+    assert(invoker.llvm_bin_dir != "", "llvm_toolchain(${target_name}) must specify a non-empty llvm_bin_dir")
+
+    _cc = rebase_path(_cc, root_build_dir, invoker.llvm_bin_dir)
+    _cxx = rebase_path(_cxx, root_build_dir, invoker.llvm_bin_dir)
+    _ar = rebase_path(_ar, root_build_dir, invoker.llvm_bin_dir)
+    _ld = rebase_path(_ld, root_build_dir, invoker.llvm_bin_dir)
+  }
 
   _dyn_output_extension = ".so"
   if (defined(invoker.dyn_output_extension)) {
@@ -266,8 +273,8 @@ template("llvm_toolchain") {
   }
 
   _cflags = string_join(" ", _init_flags)
-  _ldflags = string_join(" ", _init_flags + [ "--ld-path=${_ld}" ])
-  _rustflags = "--target=${invoker.target} -Clinker=${_cxx}"
+  _ldflags = string_join(" ", _init_flags + [ "--ld-path=\"${_ld}\"" ])
+  _rustflags = "--target=${invoker.target} -Clinker=\"${_cxx}\""
 
   gnu_toolchain(target_name) {
     forward_variables_from(invoker, [ "toolchain_args", "rust_sysroot", "deps" ])

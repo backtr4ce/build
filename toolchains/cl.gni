@@ -258,18 +258,25 @@ template("cl_toolchain") {
 # Defines a Clang toolchain using LLVM binaries and the MSVC assembler.
 #
 # machine: Target machine, "X64" or "X86".
+# llvm_bin_dir: (optional) LLVM binary directory. Default: PATH.
 # rust_sysroot: (optional) Rust sysroot path. Default: compiler's sysroot.
 # toolchain_args: (optional) Build argument overrides for this toolchain.
 template("clang_cl_toolchain") {
   assert(defined(invoker.machine), "clang_cl_toolchain({target_name}) must specify a machine")
 
-  _llvm_bin_label = "//third_party/llvm-tools/built/bin"
-  _llvm_bin_path = rebase_path(_llvm_bin_label, root_build_dir)
+  _cl = "clang-cl${host_exe_extension}"
+  _rc = "llvm-rc${host_exe_extension}"
+  _ar = "llvm-lib${host_exe_extension}"
+  _ld = "lld-link${host_exe_extension}"
 
-  _cl = "${_llvm_bin_path}/clang-cl${host_exe_extension}"
-  _rc = "${_llvm_bin_path}/llvm-rc${host_exe_extension}"
-  _ar = "${_llvm_bin_path}/llvm-lib${host_exe_extension}"
-  _ld = "${_llvm_bin_path}/lld-link${host_exe_extension}"
+  if (defined(invoker.llvm_bin_dir)) {
+    assert(invoker.llvm_bin_dir != "", "clang_cl_toolchain(${target_name}) must specify a non-empty llvm_bin_dir")
+
+    _cl = rebase_path(_cl, root_build_dir, invoker.llvm_bin_dir)
+    _rc = rebase_path(_rc, root_build_dir, invoker.llvm_bin_dir)
+    _ar = rebase_path(_ar, root_build_dir, invoker.llvm_bin_dir)
+    _ld = rebase_path(_ld, root_build_dir, invoker.llvm_bin_dir)
+  }
 
   _target = ""
   _ml = ""
@@ -288,7 +295,7 @@ template("clang_cl_toolchain") {
 
   _cflags = "--target=${_target}"
   _ldflags = "/MACHINE:${invoker.machine}"
-  _rustflags = "--target=${_target} -Clinker=${_ld}"
+  _rustflags = "--target=${_target} -Clinker=\"${_ld}\""
 
   cl_toolchain(target_name) {
     forward_variables_from(invoker, [ "toolchain_args", "rust_sysroot", "deps" ])
