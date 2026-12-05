@@ -269,7 +269,7 @@ template("llvm_toolchain") {
 
   if (defined(invoker.sysroot)) {
     _sysroot_rebased = rebase_path(invoker.sysroot, root_build_dir, "//")
-    _init_flags += [ "--sysroot=${_sysroot_rebased}" ]
+    _init_flags += [ "--sysroot=\"${_sysroot_rebased}\"" ]
   }
 
   _cflags = string_join(" ", _init_flags)
