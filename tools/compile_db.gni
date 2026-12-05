@@ -3,7 +3,7 @@ import("//build/toolchains/binaries.gni")
 # Writes a compilation database by running `ninja -t compdb` at build time.
 #
 # output: Destination JSON file.
-# deps: (optional) Targets to restrict the database to. Default: all targets.
+# targets: (optional) Targets to restrict the database to. Default: all targets.
 # visibility: (optional) Forwarded to the generated targets.
 template("compile_db") {
   assert(defined(invoker.output), "compile_db(${target_name}) must specify output")
@@ -11,12 +11,12 @@ template("compile_db") {
   _output = invoker.output
   _targets = []
 
-  if (defined(invoker.deps)) {
-    assert(invoker.deps != [], "compile_db(${target_name}) must specify at least one target")
+  if (defined(invoker.targets)) {
+    assert(invoker.targets != [], "compile_db(${target_name}) must specify at least one target")
 
     _selector = "${target_name}_targets"
     group(_selector) {
-      deps = invoker.deps
+      targets = invoker.targets
       visibility = [ ":${target_name}" ]
     }
 
