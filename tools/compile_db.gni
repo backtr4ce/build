@@ -16,7 +16,7 @@ template("compile_db") {
 
     _selector = "${target_name}_targets"
     group(_selector) {
-      targets = invoker.targets
+      deps = invoker.targets
       visibility = [ ":${target_name}" ]
     }
 
